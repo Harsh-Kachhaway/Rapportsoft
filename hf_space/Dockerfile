@@ -1,10 +1,13 @@
+# syntax=docker/dockerfile:1.7
 # Build context: repository root (`docker build -f hf_space/Dockerfile -t contract-hf-space .`)
-# Also works directly when pushed as a Hugging Face Space (sdk: docker, app_port: 7860)
+# Defaults to CPU-only PyTorch wheels (~2.5 GB smaller & ~5x faster build on free HF CPU Spaces).
+# For GPU Spaces, pass: --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124
 FROM python:3.11-slim
+
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
     HF_HOME=/tmp/hf_cache \
     SAMPLES_DIR=/app/data/samples \
     ADAPTER_PATH=/app/models/lora_adapter
@@ -12,7 +15,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY hf_space/requirements.txt ./requirements.txt
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --extra-index-url ${TORCH_INDEX_URL} -r requirements.txt
 
 COPY services/api/schemas.py services/api/chains.py ./services/api/
 COPY services/model_server/rope_utils.py ./services/model_server/

@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: contract-model-server
     environment:
-      - MODEL_ID=${MODEL_ID:-Qwen/Qwen2.5-3B-Instruct}
+      - MODEL_ID=${MODEL_ID:-unsloth/Qwen2.5-3B-Instruct-bnb-4bit}
       - ADAPTER_PATH=${ADAPTER_PATH:-/models/lora_adapter}
       - DEVICE=${DEVICE:-auto}
       - QUANTIZE_4BIT=${QUANTIZE_4BIT:-true}
@@ -26,8 +26,8 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
       interval: 15s
       timeout: 5s
-      retries: 20
-      start_period: 90s
+      retries: 60
+      start_period: 120s
     restart: unless-stopped
 
   api:

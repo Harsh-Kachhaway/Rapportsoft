@@ -30,8 +30,14 @@ from rope_utils import RoPESwitcher
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("model-server")
 
-MODEL_ID = os.getenv("MODEL_ID", "Qwen/Qwen2.5-3B-Instruct")
-ADAPTER_PATH = os.getenv("ADAPTER_PATH", "/models/lora_adapter")
+_DEFAULT_ADAPTER = "/models/lora_adapter"
+if not Path(_DEFAULT_ADAPTER).exists():
+    _LOCAL_ADAPTER = Path(__file__).resolve().parent.parent.parent / "models" / "lora_adapter"
+    if _LOCAL_ADAPTER.exists():
+        _DEFAULT_ADAPTER = str(_LOCAL_ADAPTER)
+
+MODEL_ID = os.getenv("MODEL_ID", "unsloth/Qwen2.5-3B-Instruct-bnb-4bit")
+ADAPTER_PATH = os.getenv("ADAPTER_PATH", _DEFAULT_ADAPTER)
 DEVICE_PREF = os.getenv("DEVICE", "auto").strip().lower()
 QUANTIZE_4BIT = os.getenv("QUANTIZE_4BIT", "true").strip().lower() in ("1", "true", "yes")
 ROPE_SCALING_TYPE = os.getenv("ROPE_SCALING_TYPE", "yarn").strip().lower()
@@ -97,9 +103,13 @@ class ModelRuntime:
         config.rope_scaling = None
         self.native_max_pos = int(getattr(config, "max_position_embeddings", NATIVE_MAX_CONTEXT))
 
+        pre_quantized = bool(getattr(config, "quantization_config", None))
         use_4bit = False
         quant_cfg = None
-        if self.device.type == "cuda" and QUANTIZE_4BIT:
+        if self.device.type == "cuda" and pre_quantized:
+            self.quantized = True
+            logger.info("Detected pre-quantized 4-bit checkpoint (%s); skipping extra BitsAndBytesConfig.", MODEL_ID)
+        elif self.device.type == "cuda" and QUANTIZE_4BIT:
             try:
                 from transformers import BitsAndBytesConfig
 
@@ -118,7 +128,7 @@ class ModelRuntime:
             "Loading %s (device=%s, 4bit=%s, rope_config=%s x%.2f) ...",
             MODEL_ID,
             self.device,
-            use_4bit,
+            use_4bit or pre_quantized,
             ROPE_SCALING_TYPE,
             ROPE_FACTOR,
         )
@@ -127,7 +137,9 @@ class ModelRuntime:
             "attn_implementation": "sdpa",
             "low_cpu_mem_usage": True,
         }
-        if use_4bit:
+        if pre_quantized and self.device.type == "cuda":
+            load_kwargs["device_map"] = {"": 0}
+        elif use_4bit:
             load_kwargs["quantization_config"] = quant_cfg
             load_kwargs["device_map"] = {"": 0}
             self.quantized = True
