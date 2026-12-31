@@ -10,12 +10,13 @@
   <img alt="React" src="https://img.shields.io/badge/UI-React%20%2B%20Vite-3F4750?style=flat-square&logo=react&logoColor=white" />
   <img alt="Gradio" src="https://img.shields.io/badge/HF%20Space-Gradio%20ZeroGPU-5F6770?style=flat-square&logo=gradio&logoColor=white" />
   <img alt="Docker" src="https://img.shields.io/badge/Deploy-Docker%20Compose-1F6E5D?style=flat-square&logo=docker&logoColor=white" />
+  <a href="https://huggingface.co/spaces/harsh8001/clauseink"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-HF%20ZeroGPU%20Space-1F6E5D?style=flat-square&logo=huggingface&logoColor=white" /></a>
   <img alt="VRAM" src="https://img.shields.io/badge/VRAM-2.5%E2%80%932.7%20GB%20(RTX%202050)-3F4750?style=flat-square" />
 </p>
 
 End-to-end **Commercial Contract & SaaS SLA AI Assistant** built to run locally on a **4 GB VRAM GPU**. Pairs a **4-bit NF4 `unsloth/Qwen2.5-3B-Instruct-bnb-4bit`** backbone with a **QLoRA adapter** ([`harsh8001/qwen2.5-3b-contract-lora`](https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora)), a **zero-reload runtime `RoPESwitcher`** (`default` vs `YaRN ×2.0`), a **LangChain LCEL orchestration pipeline** with TF-IDF overflow retrieval and Pydantic repair retries, **two polished UIs** (React Studio + Gradio ZeroGPU), and **complete evaluation reports**.
 
-**[LoRA Adapter](https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora)** · **[Dataset](https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset)** · **[RoPE & LoRA Report (PDF)](evaluation/RoPE_and_LoRA_Report.pdf)** · **[Full App Report (PDF)](evaluation/Contract_AI_Assistant_Report.pdf)** · **[Colab Notebook](notebooks/train_lora_colab.ipynb)**
+**[Live Demo (HF Space)](https://huggingface.co/spaces/harsh8001/clauseink)** · **[LoRA Adapter](https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora)** · **[Dataset](https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset)** · **[RoPE & LoRA Report (PDF)](evaluation/RoPE_and_LoRA_Report.pdf)** · **[Full App Report (PDF)](evaluation/Contract_AI_Assistant_Report.pdf)** · **[Colab Notebook](notebooks/train_lora_colab.ipynb)**
 
 ---
 
@@ -71,6 +72,7 @@ Set-Location services\ui; npm run dev
 
 | Resource | Link / Path |
 |---|---|
+| **Live Cloud Demo (ZeroGPU)** | [`harsh8001/clauseink`](https://huggingface.co/spaces/harsh8001/clauseink) |
 | **Trained QLoRA Adapter** | [`harsh8001/qwen2.5-3b-contract-lora`](https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora) |
 | **MSA / SLA Dataset** | [`harsh8001/contract-sla-msa-dataset`](https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset) |
 | **4-bit Base Model (Serving)** | [`unsloth/Qwen2.5-3B-Instruct-bnb-4bit`](https://huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit) |

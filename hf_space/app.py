@@ -161,6 +161,8 @@ class InProcessRuntime:
         with self.lock:
             if self.loaded:
                 return
+            # Re-resolve device INSIDE @spaces.GPU (ZeroGPU attaches CUDA only during call)
+            self.device = self._resolve_device()
             logger.info("Loading tokenizer & model %s on %s ...", MODEL_ID, self.device)
             self.tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, trust_remote_code=False)
             if self.tokenizer.pad_token is None:
@@ -743,7 +745,7 @@ gradio-app,
   border: 1px solid var(--border-color-primary);
   font-size: 13px;
 }
-.ci-term-k { color: var(--body-text-color-subdued); font-weight: 600; }
+.ci-term-k { color: var(--body-text-color); opacity: 0.72; font-weight: 600; }
 .ci-term-v { color: var(--body-text-color); font-weight: 500; }
 .ci-callout {
   padding: 10px 14px;
@@ -845,7 +847,8 @@ with gr.Blocks(title="ClauseInk — Contract & SLA Studio", theme=_load_theme(),
         with gr.Tab("Evaluator Lab"):
             gr.Markdown(
                 f"**Model:** `{MODEL_ID}` · **Adapter:** `{ADAPTER_PATH}` · "
-                f"**RoPE:** `{ROPE_SCALING_TYPE} ×{ROPE_FACTOR}` vs `default` · **Device:** `{runtime.device}`"
+                f"**RoPE:** `{ROPE_SCALING_TYPE} ×{ROPE_FACTOR}` vs `default` · "
+                f"**Device:** `{'ZeroGPU (A10G)' if _IS_ZEROGPU else runtime.device}`"
             )
             with gr.Row():
                 with gr.Column(scale=3):
@@ -895,7 +898,7 @@ with gr.Blocks(title="ClauseInk — Contract & SLA Studio", theme=_load_theme(),
                 outputs=[delta_md, left_meta, left_json, left_raw, right_meta, right_json, right_raw],
             )
 
-# Mount FastAPI for optional uvicorn serving; demo.launch() runs cleanly under HF `sdk: gradio`
+# Mount FastAPI only outside ZeroGPU (local Docker/uvicorn); keep ZeroGPU `demo` untouched
 api = FastAPI(title="ClauseInk — Service", version="1.0.0")
 
 
@@ -909,7 +912,11 @@ def analyze_api(req: AnalyzeRequest):
     return run_analysis(req)
 
 
-app = gr.mount_gradio_app(api, demo, path="/")
+app = api if _IS_ZEROGPU else gr.mount_gradio_app(api, demo, path="/")
 
 if __name__ == "__main__":
-    demo.queue().launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", "7860")))
+    if _IS_ZEROGPU:
+        # Let Hugging Face Spaces / ZeroGPU bind its managed host & port
+        demo.queue().launch(show_api=False)
+    else:
+        demo.queue().launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", "7860")))

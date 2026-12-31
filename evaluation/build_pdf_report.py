@@ -266,6 +266,7 @@ def main() -> None:
     pdf.table(
         ["Artifact", "Identifier", "Location (clickable in PDF viewer)"],
         [
+            ["Live Demo (ZeroGPU)", "harsh8001/clauseink (Gradio Space)", "huggingface.co/spaces/harsh8001/clauseink"],
             ["LoRA Adapter", "harsh8001/qwen2.5-3b-contract-lora", "huggingface.co/harsh8001/qwen2.5-3b-contract-lora"],
             ["MSA / SLA Dataset", "harsh8001/contract-sla-msa-dataset", "huggingface.co/datasets/harsh8001/contract-sla-msa-dataset"],
             ["Base Model (4-bit)", "unsloth/Qwen2.5-3B-Instruct-bnb-4bit", "huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit"],
@@ -273,10 +274,11 @@ def main() -> None:
         ],
         [94, 174, CONTENT_W - 268],
         links={
-            (0, 2): "https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora",
-            (1, 2): "https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset",
-            (2, 2): "https://huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
-            (3, 2): "https://huggingface.co/datasets/theatticusproject/cuad-qa",
+            (0, 2): "https://huggingface.co/spaces/harsh8001/clauseink",
+            (1, 2): "https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora",
+            (2, 2): "https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset",
+            (3, 2): "https://huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
+            (4, 2): "https://huggingface.co/datasets/theatticusproject/cuad-qa",
         },
         fs=6.55,
     )

@@ -10,6 +10,7 @@ A focused technical report covering **only** the model adaptation layer of **Cla
 
 | Resource | Link |
 |---|---|
+| **Live Demo (HF ZeroGPU Space)** | https://huggingface.co/spaces/harsh8001/clauseink |
 | **Trained LoRA Adapter (HF Hub)** | https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora |
 | **Contract MSA/SLA Dataset (HF Hub)** | https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset |
 | **Pre-quantized Base Model (Serving)** | https://huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit |

@@ -196,6 +196,7 @@ def main() -> None:
 
     pdf.h1("1", "Links & Published Artifacts")
     link_rows = [
+        ["Live Demo (ZeroGPU)", "harsh8001/clauseink (Gradio Space)", "huggingface.co/spaces/harsh8001/clauseink"],
         ["Trained LoRA Adapter", "harsh8001/qwen2.5-3b-contract-lora", "huggingface.co/harsh8001/qwen2.5-3b-contract-lora"],
         ["MSA / SLA Dataset", "harsh8001/contract-sla-msa-dataset", "huggingface.co/datasets/harsh8001/contract-sla-msa-dataset"],
         ["4-bit Base (Serving)", "unsloth/Qwen2.5-3B-Instruct-bnb-4bit", "huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit"],
@@ -207,14 +208,15 @@ def main() -> None:
         ["Training & Switcher", "train_lora_colab.ipynb · rope_utils.py", "notebooks/ & services/model_server/ (local repo)"],
     ]
     link_map = {
-        (0, 2): "https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora",
-        (1, 2): "https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset",
-        (2, 2): "https://huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
-        (3, 2): "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct",
-        (4, 2): "https://huggingface.co/datasets/theatticusproject/cuad-qa",
-        (5, 2): "https://arxiv.org/abs/2104.09864",
-        (6, 2): "https://arxiv.org/abs/2309.00071",
-        (7, 2): "https://arxiv.org/abs/2305.14314",
+        (0, 2): "https://huggingface.co/spaces/harsh8001/clauseink",
+        (1, 2): "https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora",
+        (2, 2): "https://huggingface.co/datasets/harsh8001/contract-sla-msa-dataset",
+        (3, 2): "https://huggingface.co/unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
+        (4, 2): "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct",
+        (5, 2): "https://huggingface.co/datasets/theatticusproject/cuad-qa",
+        (6, 2): "https://arxiv.org/abs/2104.09864",
+        (7, 2): "https://arxiv.org/abs/2309.00071",
+        (8, 2): "https://arxiv.org/abs/2305.14314",
     }
     pdf.table(["Resource", "Identifier", "Link (clickable in PDF viewer)"], link_rows, [102, 168, CONTENT_W - 270], links=link_map, fs=6.55)
 
