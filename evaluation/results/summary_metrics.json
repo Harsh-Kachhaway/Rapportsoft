@@ -1,0 +1,54 @@
+{
+  "base": {
+    "short_schema_valid": 1.0,
+    "ext_schema_valid": 1.0,
+    "short_field_acc": 0.8333333333333334,
+    "ext_field_acc": 0.8083333333333333,
+    "short_qa_kw": 1.0,
+    "ext_qa_kw": 1.0,
+    "needle_recall": 1.0,
+    "latency_p50_ms": 3818.6,
+    "latency_p95_ms": 20930.9,
+    "avg_tps": 6.15,
+    "peak_vram_mb": 2503.0
+  },
+  "rope": {
+    "short_schema_valid": 1.0,
+    "ext_schema_valid": 1.0,
+    "short_field_acc": 0.8333333333333334,
+    "ext_field_acc": 0.8333333333333334,
+    "short_qa_kw": 1.0,
+    "ext_qa_kw": 1.0,
+    "needle_recall": 1.0,
+    "latency_p50_ms": 4022.5,
+    "latency_p95_ms": 23036.4,
+    "avg_tps": 5.51,
+    "peak_vram_mb": 2503.0
+  },
+  "lora": {
+    "short_schema_valid": 1.0,
+    "ext_schema_valid": 1.0,
+    "short_field_acc": 0.9333333333333333,
+    "ext_field_acc": 0.9666666666666667,
+    "short_qa_kw": 0.75,
+    "ext_qa_kw": 0.75,
+    "needle_recall": 1.0,
+    "latency_p50_ms": 3967.9,
+    "latency_p95_ms": 36951.5,
+    "avg_tps": 2.73,
+    "peak_vram_mb": 2679.9
+  },
+  "rope_lora": {
+    "short_schema_valid": 1.0,
+    "ext_schema_valid": 1.0,
+    "short_field_acc": 0.9333333333333333,
+    "ext_field_acc": 0.9666666666666667,
+    "short_qa_kw": 0.75,
+    "ext_qa_kw": 0.75,
+    "needle_recall": 1.0,
+    "latency_p50_ms": 3998.4,
+    "latency_p95_ms": 35615.6,
+    "avg_tps": 2.99,
+    "peak_vram_mb": 2679.9
+  }
+}

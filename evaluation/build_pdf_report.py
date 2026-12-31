@@ -82,8 +82,9 @@ class PDFBuilder:
 
     def h2(self, text: str) -> None:
         self.ensure_space(22)
-        self.page.insert_text((MARGIN, self.y + 12), text, fontsize=10.5, fontname="hebo", color=(0.12, 0.16, 0.24))
-        self.y += 18
+        rect = pymupdf.Rect(MARGIN, self.y, PAGE_W - MARGIN, self.y + 28)
+        self.page.insert_textbox(rect, text, fontsize=9.4, fontname="hebo", color=(0.10, 0.16, 0.24), lineheight=1.2)
+        self.y += 22 if len(text) > 78 else 16
 
     def para(self, text: str, fs: float = 9.1, color=(0.15, 0.19, 0.25)) -> None:
         rect = pymupdf.Rect(MARGIN, self.y, PAGE_W - MARGIN, PAGE_H - 42)
@@ -155,7 +156,7 @@ def extract_failure_cases(md_path: Path) -> list[str]:
     if not md_path.exists():
         return []
     txt = md_path.read_text(encoding="utf-8")
-    m = re.search(r"## 4\. Documented Failure Cases.*?\n(.*)", txt, flags=re.DOTALL)
+    m = re.search(r"## 4\. Documented Failure Cases.*?\n(.*?)(?=\n## |\Z)", txt, flags=re.DOTALL)
     if not m:
         return []
     blocks = [b.strip() for b in m.group(1).split("### ") if b.strip()]
@@ -282,8 +283,8 @@ def main() -> None:
             lines = [ln.strip() for ln in fc.splitlines() if ln.strip()]
             pdf.h2(lines[0].replace("`", ""))
             for ln in lines[1:]:
-                clean = ln.lstrip("- ").replace("**", "").replace("`", "")
-                pdf.para(f"- {clean}", fs=8.5)
+                clean = ln.lstrip("- ").replace("**", "").replace("*", "").replace("`", "")
+                pdf.para(f"- {clean}", fs=8.0)
     else:
         pdf.para("Detailed observed failure cases will populate automatically once evaluation/evaluate.py generates evaluation/report.md.")
 

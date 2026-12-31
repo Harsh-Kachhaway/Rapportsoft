@@ -1,18 +1,28 @@
 ---
-title: Contract & SLA AI Assistant (RoPE + LoRA)
-emoji: 📄
-colorFrom: teal
-colorTo: indigo
-sdk: docker
-app_port: 7860
+title: ClauseInk — Contract & SLA AI Studio
+emoji: "\U0001F4C4"
+colorFrom: green
+colorTo: gray
+sdk: gradio
+sdk_version: 5.20.0
+app_file: hf_space/app.py
+suggested_hardware: zero-a10g
 pinned: false
+license: apache-2.0
 ---
 
-# Contract & SLA AI Assistant — Hugging Face Space
+# ClauseInk — Contract & SLA AI Studio (Free Gradio Space)
 
-All-in-one container running:
-- **Gradio side-by-side Testing UI** at `/`
-- **LangChain + FastAPI REST API** at `/docs`, `/health`, `/api/analyze`, `/api/compare`, `/api/upload`
-- **4 live modes** on a single model: `base` (No-RoPE), `rope` (`yarn ×2.0`), `lora` (No-RoPE), `rope_lora` (`yarn ×2.0`).
+Split-screen **Contract & SLA AI Assistant** powered by **Qwen2.5-3B**, **RoPE scaling (`YaRN x2.0`)**, **QLoRA** ([`harsh8001/qwen2.5-3b-contract-lora`](https://huggingface.co/harsh8001/qwen2.5-3b-contract-lora)), and **LangChain LCEL**, styled with the [`harsh8001/skymist`](https://huggingface.co/spaces/gradio/theme-gallery) theme.
 
-> **Note for Free CPU Spaces:** Set `MODEL_ID` in Space Variables (defaults to `Qwen/Qwen2.5-3B-Instruct` in `bfloat16`; on free 2-vCPU Spaces, inference is slower than GPU — `Qwen/Qwen2.5-1.5B-Instruct` can be set for quicker interactive demos, or attach a T4 GPU Space).
+- **Product Tab:** Upload PDF/TXT or pick a sample contract on the left; chat or extract all 14 structured terms on the right.
+  - Smart task routing from held-out benchmarks: **Extract → `rope_lora` (96.7% ext accuracy)** · **QA → `rope` (100% multi-part recall & ~2× faster)**.
+- **Evaluator Lab Tab:** Toggle all 4 modes side by side (`base`, `rope`, `lora`, `rope_lora`) with token budgets (`2K / 4K / 6K`), latency, speed, VRAM, and schema validation.
+
+### Space Variables (Optional)
+| Variable | Default | Notes |
+|---|---|---|
+| `MODEL_ID` | `Qwen/Qwen2.5-1.5B-Instruct` (CPU) / `unsloth/Qwen2.5-3B-Instruct-bnb-4bit` (CUDA) | Auto-picks fast CPU-friendly or 4-bit GPU model |
+| `ADAPTER_PATH` | `harsh8001/qwen2.5-3b-contract-lora` | Local folder or Hugging Face Hub repo ID |
+| `ROPE_SCALING_TYPE` | `yarn` | `yarn`, `dynamic`, `linear`, or `none` |
+| `ROPE_FACTOR` | `2.0` | Scaling factor when RoPE is active |

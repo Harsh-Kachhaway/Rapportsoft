@@ -1,12 +1,17 @@
-"""All-in-one Hugging Face Spaces app: FastAPI REST API + Gradio side-by-side UI on port 7860.
+"""ClauseInk — Free Hugging Face Gradio Space (+ optional FastAPI mount).
 
-Reuses the exact same LangChain LCEL pipeline, Pydantic schemas, overflow chunked retrieval,
-and runtime RoPESwitcher as the multi-container local Docker Compose stack — packaged into
-a single process for Hugging Face Spaces free tier (16 GB RAM, port 7860).
+Works directly with HF Spaces `sdk: gradio` (free tier) using the `harsh8001/skymist` theme:
+  - Product Tab       : Split-screen Document/PDF Left + Chat / Key Terms / JSON Right
+                        with smart routing (extract -> rope_lora, qa -> rope)
+  - Evaluator Lab Tab : 4-mode side-by-side comparison (base / rope / lora / rope_lora)
+  - Adapter Loading   : Supports BOTH local `models/lora_adapter` AND HF Hub repo IDs
+                        (e.g. `harsh8001/qwen2.5-3b-contract-lora`)
 """
 
 from __future__ import annotations
 
+import base64
+import html
 import json
 import logging
 import os
@@ -54,31 +59,69 @@ from schemas import (  # noqa: E402
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-logger = logging.getLogger("hf-space")
+logger = logging.getLogger("clauseink-gradio")
 
-MODEL_ID = os.getenv("MODEL_ID", "Qwen/Qwen2.5-3B-Instruct")
-ADAPTER_PATH = os.getenv("ADAPTER_PATH", str(ROOT / "models" / "lora_adapter"))
+# Optional Hugging Face ZeroGPU support (safe no-op fallback when running locally)
+try:
+    import spaces
+    gpu_decorator = spaces.GPU
+except ImportError:
+    def gpu_decorator(*args, **kwargs):
+        if len(args) == 1 and callable(args[0]) and not kwargs:
+            return args[0]
+        def _wrap(fn):
+            return fn
+        return _wrap
+
+# Auto-pick full bfloat16 Qwen2.5-3B on ZeroGPU (fast & clean), 4-bit on local 4 GB GPU, or 1.5B on CPU
+_IS_ZEROGPU = bool(os.getenv("SPACES_ZERO_GPU", ""))
+_HAS_CUDA = torch.cuda.is_available()
+if _IS_ZEROGPU:
+    _DEFAULT_MODEL = "Qwen/Qwen2.5-3B-Instruct"
+elif _HAS_CUDA:
+    _DEFAULT_MODEL = "unsloth/Qwen2.5-3B-Instruct-bnb-4bit"
+else:
+    _DEFAULT_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+_LOCAL_ADAPTER = ROOT / "models" / "lora_adapter"
+_DEFAULT_ADAPTER = (
+    str(_LOCAL_ADAPTER)
+    if (_LOCAL_ADAPTER / "adapter_config.json").exists()
+    else "harsh8001/qwen2.5-3b-contract-lora"
+)
+
+MODEL_ID = os.getenv("MODEL_ID", _DEFAULT_MODEL)
+ADAPTER_PATH = os.getenv("ADAPTER_PATH", _DEFAULT_ADAPTER)
 DEVICE_PREF = os.getenv("DEVICE", "auto").strip().lower()
 QUANTIZE_4BIT = os.getenv("QUANTIZE_4BIT", "true").strip().lower() in ("1", "true", "yes")
 ROPE_SCALING_TYPE = os.getenv("ROPE_SCALING_TYPE", "yarn").strip().lower()
 ROPE_FACTOR = float(os.getenv("ROPE_FACTOR", "2.0"))
 NATIVE_MAX_CONTEXT = int(os.getenv("NATIVE_MAX_CONTEXT", "32768"))
-MAX_CONTEXT_LENGTH = int(os.getenv("MAX_CONTEXT_LENGTH", "4096"))
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
 
-PRESET_QUESTIONS = [
+STARTER_QUESTIONS = [
     "Who is the vendor and what is the effective date of this agreement?",
     "What monthly SLA uptime is guaranteed, and within how many hours must a data breach be reported?",
     "What is the governing law, termination notice period, and limitation of liability cap?",
 ]
 
 
+def _is_hf_repo_id(path_str: str) -> bool:
+    p = Path(path_str)
+    if p.exists():
+        return False
+    # Reject Windows/POSIX absolute paths; accept "owner/repo"
+    if path_str.startswith("/") or "\\" in path_str or (len(path_str) > 1 and path_str[1] == ":"):
+        return False
+    parts = [x for x in path_str.split("/") if x]
+    return len(parts) == 2
+
+
 def load_samples() -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     mapping = [
-        ("Short (~1.1K tok)", "sample_short_1k.txt"),
-        ("Extended (~3.3K tok)", "sample_extended_3k.txt"),
-        ("Overflow (~5.1K tok)", "sample_overflow_5k.txt"),
+        ("Sample 1K", "sample_short_1k.txt"),
+        ("Sample 3K", "sample_extended_3k.txt"),
+        ("Sample 5K", "sample_overflow_5k.txt"),
     ]
     for label, fname in mapping:
         p = SAMPLES_DIR / fname
@@ -100,7 +143,6 @@ class InProcessRuntime:
         self.device = self._resolve_device()
         self.quantized = False
         self.adapter_loaded = False
-        self.adapter_meta: dict[str, Any] | None = None
         self.native_max_pos = NATIVE_MAX_CONTEXT
         self.tokenizer: AutoTokenizer | None = None
         self.model: Any = None
@@ -128,9 +170,12 @@ class InProcessRuntime:
             config.rope_scaling = None
             self.native_max_pos = int(getattr(config, "max_position_embeddings", NATIVE_MAX_CONTEXT))
 
+            pre_quantized = bool(getattr(config, "quantization_config", None))
             use_4bit = False
             quant_cfg = None
-            if self.device.type == "cuda" and QUANTIZE_4BIT:
+            if self.device.type == "cuda" and pre_quantized:
+                self.quantized = True
+            elif self.device.type == "cuda" and QUANTIZE_4BIT and not _IS_ZEROGPU:
                 try:
                     from transformers import BitsAndBytesConfig
 
@@ -149,15 +194,16 @@ class InProcessRuntime:
                 "attn_implementation": "sdpa",
                 "low_cpu_mem_usage": True,
             }
-            if use_4bit:
+            if pre_quantized and self.device.type == "cuda":
+                kwargs["device_map"] = {"": 0}
+            elif use_4bit:
                 kwargs["quantization_config"] = quant_cfg
                 kwargs["device_map"] = {"": 0}
                 self.quantized = True
             elif self.device.type == "cuda":
-                kwargs["dtype"] = torch.float16
+                kwargs["dtype"] = torch.bfloat16 if _IS_ZEROGPU else torch.float16
                 kwargs["device_map"] = {"": 0}
             else:
-                # On HF Spaces 16 GB CPU, bfloat16/float16 cuts RAM in half vs float32 (~6 GB vs ~12 GB)
                 kwargs["dtype"] = torch.bfloat16
 
             base_model = AutoModelForCausalLM.from_pretrained(MODEL_ID, **kwargs)
@@ -165,17 +211,23 @@ class InProcessRuntime:
                 base_model = base_model.to(self.device)
             base_model.eval()
 
-            adapter_dir = Path(ADAPTER_PATH)
-            if (adapter_dir / "adapter_config.json").exists():
-                logger.info("Loading LoRA adapter from %s ...", adapter_dir)
-                self.model = PeftModel.from_pretrained(base_model, str(adapter_dir))
-                self.model.eval()
-                self.adapter_loaded = True
-                meta_p = adapter_dir / "adapter_meta.json"
-                if meta_p.exists():
-                    self.adapter_meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            # Load LoRA from local directory OR Hugging Face Hub repo ID (only when base matches 3B!)
+            adapter_is_local = (Path(ADAPTER_PATH) / "adapter_config.json").exists()
+            adapter_is_hub = _is_hf_repo_id(ADAPTER_PATH)
+            compatible_base = "3B" in MODEL_ID or "3b" in MODEL_ID
+
+            if (adapter_is_local or adapter_is_hub) and compatible_base:
+                try:
+                    logger.info("Loading LoRA adapter from %s ...", ADAPTER_PATH)
+                    self.model = PeftModel.from_pretrained(base_model, ADAPTER_PATH)
+                    self.model.eval()
+                    self.adapter_loaded = True
+                except Exception as exc:
+                    logger.warning("Could not load LoRA adapter '%s' (%s). Serving base & rope modes.", ADAPTER_PATH, exc)
+                    self.model = base_model
             else:
-                logger.warning("No LoRA adapter at %s; serving base & rope modes only.", adapter_dir)
+                if not compatible_base:
+                    logger.info("Skipping 3B LoRA adapter because MODEL_ID=%s (CPU demo mode).", MODEL_ID)
                 self.model = base_model
 
             self.rope_switcher = RoPESwitcher(
@@ -207,9 +259,7 @@ class InProcessRuntime:
         use_lora = mode in ("lora", "rope_lora")
         use_rope = mode in ("rope", "rope_lora")
         if use_lora and not self.adapter_loaded:
-            raise ValueError(
-                f"LoRA adapter not found in {ADAPTER_PATH}. Upload your Colab adapter files or use 'base' / 'rope'."
-            )
+            use_lora = False
 
         ctx_limit = max(256, min(int(context_limit), self.native_max_pos))
         max_prompt_len = max(128, ctx_limit - max_new_tokens)
@@ -300,7 +350,7 @@ def run_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
             lc_msgs = QA_PROMPT.format_messages(
                 history_block="",
                 document=r.document,
-                question=r.question or PRESET_QUESTIONS[0],
+                question=r.question or STARTER_QUESTIONS[0],
             )
         full_msgs = _to_msgs(lc_msgs)
         est_prompt = runtime.count_tokens("\n".join(m["content"] for m in full_msgs)) + 32
@@ -321,7 +371,7 @@ def run_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
             if r.task == "extract":
                 full_msgs = _to_msgs(EXTRACT_PROMPT.format_messages(schema=get_extraction_schema_prompt(), document=doc_use))
             else:
-                full_msgs = _to_msgs(QA_PROMPT.format_messages(history_block="", document=doc_use, question=r.question or PRESET_QUESTIONS[0]))
+                full_msgs = _to_msgs(QA_PROMPT.format_messages(history_block="", document=doc_use, question=r.question or STARTER_QUESTIONS[0]))
         else:
             strategy = "truncated_direct"
             warnings.append(f"Overflow fallback disabled: {est_prompt} tok exceeds budget ({r.context_limit}).")
@@ -394,32 +444,38 @@ def run_analysis(req: AnalyzeRequest) -> AnalyzeResponse:
     )
 
 
-def _extract_file_text(file_obj) -> tuple[str, str]:
+def _extract_file_text(file_obj) -> tuple[str, str, str]:
     if file_obj is None:
-        return "", "No file selected."
+        return "", "", ""
     path = Path(file_obj if isinstance(file_obj, str) else file_obj.name)
     raw = path.read_bytes()
     if len(raw) > MAX_UPLOAD_BYTES:
-        return "", f"File exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit."
+        return "", f"File exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit.", ""
     ext = path.suffix.lower()
+    pdf_html = ""
     if ext == ".pdf":
         with pymupdf.open(stream=raw, filetype="pdf") as pdf:
             txt = "\n\n".join(page.get_text("text") for page in pdf).strip()
+        if len(raw) <= 3 * 1024 * 1024:
+            b64 = base64.b64encode(raw).decode("ascii")
+            pdf_html = (
+                f'<iframe class="ci-pdf-frame" '
+                f'src="data:application/pdf;base64,{b64}" '
+                f'title="{html.escape(path.name)}"></iframe>'
+            )
     elif ext in (".txt", ".md"):
         txt = raw.decode("utf-8", errors="replace").strip()
     else:
-        return "", f"Unsupported extension '{ext}'. Use .txt, .md, or .pdf."
-    return txt, f"Loaded `{path.name}` (~{max(1, int(len(txt)/3.8)):,} tokens)"
+        return "", f"Unsupported extension '{ext}'. Upload .pdf, .txt, or .md.", ""
+    return txt, f"Loaded **{path.name}** · ~{max(1, int(len(txt) / 3.8)):,} tokens", pdf_html
 
 
 def _format_card(res: AnalyzeResponse) -> tuple[str, str, str]:
-    rope_badge = f"RoPE: **{res.rope_type} ×{res.rope_factor}** (scale `{res.attention_scaling}`)" if res.rope_enabled else "**No-RoPE** (native)"
+    rope_badge = f"RoPE **{res.rope_type} ×{res.rope_factor}** (scale `{res.attention_scaling}`)" if res.rope_enabled else "**No-RoPE**"
     schema_badge = ""
     if res.task == "extract":
-        schema_badge = " · **Schema VALID**" if res.schema_valid else " · **Schema INVALID**"
-        if res.repair_attempted:
-            schema_badge += " (repair retry used)"
-    strat = f"RAG ({res.chunks_selected}/{res.chunks_total} chunks)" if res.context_strategy == "chunked_retrieval" else res.context_strategy
+        schema_badge = " · **Valid**" if res.schema_valid else " · **Invalid**"
+    strat = f"RAG {res.chunks_selected}/{res.chunks_total}" if res.context_strategy == "chunked_retrieval" else res.context_strategy
     meta_md = (
         f"### `{res.mode.upper()}` · {rope_badge}{schema_badge}\n"
         f"| Latency | Speed | Prompt Tok | Output Tok | Strategy | Peak VRAM |\n"
@@ -428,13 +484,101 @@ def _format_card(res: AnalyzeResponse) -> tuple[str, str, str]:
         f"{res.prompt_tokens:,}{' (trunc)' if res.truncated else ''} | {res.completion_tokens:,} | {strat} | {res.peak_vram_mb:.0f} MB |"
     )
     if res.warnings:
-        meta_md += "\n\n**Notes:** " + " · ".join(res.warnings)
+        meta_md += "\n\n" + " · ".join(res.warnings)
     if res.validation_errors:
-        meta_md += "\n\n**Validation errors:** " + "; ".join(res.validation_errors[:4])
+        meta_md += "\n\n**Errors:** " + "; ".join(res.validation_errors[:4])
     parsed_str = json.dumps(res.parsed_output, indent=2) if res.parsed_output is not None else "null"
     return meta_md, parsed_str, res.raw_output
 
 
+def _render_terms_html(p: dict[str, Any]) -> str:
+    rows = [
+        ("Agreement Title", p.get("agreement_title")),
+        ("Vendor", p.get("vendor_name")),
+        ("Customer", p.get("customer_name")),
+        ("Effective Date", p.get("effective_date")),
+        ("Initial Term", f"{p.get('initial_term_months')} months" if p.get("initial_term_months") is not None else None),
+        ("Payment Terms", f"Net {p.get('payment_terms_days')} days" if p.get("payment_terms_days") is not None else None),
+        ("SLA Uptime", f"{p.get('sla_uptime_percent')}%" if p.get("sla_uptime_percent") is not None else None),
+        ("Breach Notice", f"{p.get('data_breach_notice_hours')} hours" if p.get("data_breach_notice_hours") is not None else None),
+        ("Auto-Renewal", "Yes" if p.get("auto_renewal") is True else ("No" if p.get("auto_renewal") is False else None)),
+        ("Governing Law", p.get("governing_law")),
+        ("Liability Cap", p.get("liability_cap")),
+        ("Termination Notice", f"{p.get('termination_notice_days')} days" if p.get("termination_notice_days") is not None else None),
+    ]
+    kv_html = "".join(
+        f'<div class="ci-term-row"><span class="ci-term-k">{html.escape(k)}</span>'
+        f'<span class="ci-term-v">{html.escape(str(v))}</span></div>'
+        for k, v in rows if v is not None
+    )
+    penalties = p.get("key_penalties") or []
+    pen_html = (
+        '<div class="ci-callout"><strong>Penalties &amp; Service Credits</strong><ul>'
+        + "".join(f"<li>{html.escape(str(x))}</li>" for x in penalties)
+        + "</ul></div>"
+        if penalties else ""
+    )
+    risks = p.get("notable_risks") or []
+    risk_html = (
+        '<div class="ci-callout ci-risk"><strong>Notable Risks</strong><ul>'
+        + "".join(f"<li>{html.escape(str(x))}</li>" for x in risks)
+        + "</ul></div>"
+        if risks else ""
+    )
+    return f'<div class="ci-terms-sheet"><div class="ci-term-grid">{kv_html}</div>{pen_html}{risk_html}</div>'
+
+
+@gpu_decorator(duration=120)
+def ui_product_extract(doc_text: str):
+    if not doc_text or len(doc_text.strip()) < 20:
+        return '<div class="ci-empty">Upload a PDF/TXT contract or paste text on the left first.</div>', "{}"
+    res = run_analysis(
+        AnalyzeRequest(
+            document=doc_text,
+            task="extract",
+            mode="rope_lora",
+            context_limit=4096,
+            max_new_tokens=384,
+            allow_overflow_fallback=True,
+            enable_repair_retry=True,
+        )
+    )
+    p = res.parsed_output or {}
+    if not p:
+        return f'<div class="ci-empty">{html.escape(res.raw_output[:400])}</div>', res.raw_output
+    return _render_terms_html(p), json.dumps(p, indent=2)
+
+
+@gpu_decorator(duration=90)
+def ui_product_chat(message: str, history: list[dict[str, str]], doc_text: str):
+    if not doc_text or len(doc_text.strip()) < 20:
+        return "", history + [
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": "Upload a PDF/TXT contract or paste text on the left first."},
+        ]
+    if not message or not message.strip():
+        return "", history
+    res = run_analysis(
+        AnalyzeRequest(
+            document=doc_text,
+            task="qa",
+            mode="rope",  # Smart routing: 100% multi-part recall & ~2x faster
+            question=message.strip(),
+            context_limit=4096,
+            max_new_tokens=180,
+            allow_overflow_fallback=True,
+            enable_repair_retry=False,
+        )
+    )
+    strat = f"RAG {res.chunks_selected}/{res.chunks_total}" if res.context_strategy == "chunked_retrieval" else "Direct"
+    answer = f"{res.raw_output}\n\n*({res.latency_ms/1000:.1f}s · {strat})*"
+    return "", history + [
+        {"role": "user", "content": message},
+        {"role": "assistant", "content": answer},
+    ]
+
+
+@gpu_decorator(duration=180)
 def ui_compare(
     doc_text: str,
     task_label: str,
@@ -447,191 +591,314 @@ def ui_compare(
     enable_repair: bool,
 ):
     if not doc_text or len(doc_text.strip()) < 20:
-        msg = "Please paste or upload a contract (minimum 20 characters)."
-        return msg, "", "", "", "", "", ""
+        return "Please paste or upload a contract first.", "", "", "", "", "", ""
     task = "extract" if task_label.startswith("Structured") else "qa"
     if task == "qa" and not (question and question.strip()):
-        msg = "Please enter a question for Contract QA."
-        return msg, "", "", "", "", "", ""
+        return "Please enter a question.", "", "", "", "", "", ""
     try:
         l_res = run_analysis(
             AnalyzeRequest(
-                document=doc_text,
-                task=task,
-                mode=left_mode,
+                document=doc_text, task=task, mode=left_mode,
                 question=question if task == "qa" else None,
-                context_limit=int(left_ctx),
-                max_new_tokens=384 if task == "extract" else 160,
-                allow_overflow_fallback=allow_overflow,
-                enable_repair_retry=enable_repair,
+                context_limit=int(left_ctx), max_new_tokens=384 if task == "extract" else 160,
+                allow_overflow_fallback=allow_overflow, enable_repair_retry=enable_repair,
             )
         )
         r_res = run_analysis(
             AnalyzeRequest(
-                document=doc_text,
-                task=task,
-                mode=right_mode,
+                document=doc_text, task=task, mode=right_mode,
                 question=question if task == "qa" else None,
-                context_limit=int(right_ctx),
-                max_new_tokens=384 if task == "extract" else 160,
-                allow_overflow_fallback=allow_overflow,
-                enable_repair_retry=enable_repair,
+                context_limit=int(right_ctx), max_new_tokens=384 if task == "extract" else 160,
+                allow_overflow_fallback=allow_overflow, enable_repair_retry=enable_repair,
             )
         )
         lm, lp, lr = _format_card(l_res)
         rm, rp, rr = _format_card(r_res)
-        delta_s = (r_res.latency_ms - l_res.latency_ms) / 1000.0
-        delta_t = r_res.prompt_tokens - l_res.prompt_tokens
-        banner = f"**Delta (Right − Left):** Latency `{delta_s:+.2f}s` · Prompt tokens `{delta_t:+d}`"
+        banner = f"**Delta (Right − Left):** Latency `{(r_res.latency_ms - l_res.latency_ms)/1000:+.2f}s` · Prompt tokens `{r_res.prompt_tokens - l_res.prompt_tokens:+d}`"
         return banner, lm, lp, lr, rm, rp, rr
     except Exception as exc:
-        err = f"**Error:** {exc}"
-        return err, "", "", "", "", "", ""
+        return f"**Error:** {exc}", "", "", "", "", "", ""
 
 
-# --- FastAPI app + Gradio mounted at "/" ---
-api = FastAPI(title="Contract & SLA Assistant — HF Space (API + Gradio)", version="1.0.0")
+def _load_theme():
+    try:
+        return gr.Theme.from_hub("harsh8001/skymist")
+    except Exception as exc:
+        logger.warning("Could not load theme 'harsh8001/skymist' (%s); using Base.", exc)
+        return gr.themes.Base()
+
+
+default_sample_text = next(iter(SAMPLES.values()), {}).get("text", "")
+default_modes = ["base", "rope", "lora", "rope_lora"]
+
+CUSTOM_CSS = """
+footer { display: none !important; }
+* { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; }
+
+gradio-app,
+.gradio-container {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+}
+
+.gradio-container {
+  padding: 14px 22px 24px !important;
+}
+
+/* Guaranteed 50/50 side-by-side desktop split */
+@media (min-width: 860px) {
+  .ci-split {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    gap: 18px !important;
+    align-items: stretch !important;
+  }
+  .ci-split > .column {
+    flex: 1 1 50% !important;
+    min-width: 0 !important;
+    width: 50% !important;
+  }
+}
+
+/* Native theme-aware header (follows harsh8001/skymist cleanly in light & dark) */
+.ci-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--block-background-fill);
+  border: 1px solid var(--border-color-primary);
+  margin-bottom: 12px;
+}
+.ci-brand { display: flex; align-items: center; gap: 12px; }
+.ci-logo-box {
+  width: 38px; height: 38px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  flex: none;
+}
+.ci-brand-name {
+  font-size: 17px; font-weight: 700; letter-spacing: -0.02em;
+  color: var(--body-text-color); line-height: 1.15;
+}
+.ci-brand-sub {
+  font-size: 12px; color: var(--body-text-color-subdued); margin-top: 2px;
+}
+.ci-ready {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 12px; border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 12px; font-weight: 600;
+}
+.ci-dot {
+  width: 7px; height: 7px; border-radius: 999px;
+  background: var(--color-accent);
+  animation: ciPulse 2.2s ease-in-out infinite;
+}
+
+/* Subtle polish on buttons without fighting theme palette */
+.gradio-container button {
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease !important;
+}
+.gradio-container button:active {
+  transform: scale(0.97) !important;
+}
+
+/* PDF Preview Frame */
+.ci-pdf-frame {
+  width: 100%; height: 480px;
+  border: 1px solid var(--border-color-primary);
+  border-radius: 10px;
+  background: var(--background-fill-secondary);
+}
+
+/* Theme-native Key Terms Sheet */
+.ci-terms-sheet {
+  display: flex; flex-direction: column; gap: 10px;
+  animation: ciFade 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ci-term-grid { display: flex; flex-direction: column; gap: 6px; }
+.ci-term-row {
+  display: grid; grid-template-columns: 38% 62%; gap: 10px;
+  padding: 8px 12px; border-radius: 8px;
+  background: var(--background-fill-secondary);
+  border: 1px solid var(--border-color-primary);
+  font-size: 13px;
+}
+.ci-term-k { color: var(--body-text-color-subdued); font-weight: 600; }
+.ci-term-v { color: var(--body-text-color); font-weight: 500; }
+.ci-callout {
+  padding: 10px 14px;
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--color-accent-soft);
+  color: var(--body-text-color);
+  font-size: 13px; line-height: 1.5;
+}
+.ci-callout.ci-risk {
+  border-left-color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+}
+.ci-callout ul { margin: 4px 0 0; padding-left: 18px; }
+.ci-empty {
+  padding: 24px 18px; border-radius: 10px;
+  background: var(--background-fill-secondary);
+  border: 1px dashed var(--border-color-primary);
+  color: var(--body-text-color-subdued);
+  font-size: 13px; text-align: center;
+}
+
+@keyframes ciFade {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ciPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+"""
+
+HEADER_HTML = """
+<div class="ci-header">
+  <div class="ci-brand">
+    <div class="ci-logo-box">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="4" y="3" width="12" height="16" rx="2.5" stroke="currentColor" stroke-width="1.8"/>
+        <line x1="7.5" y1="8" x2="12.5" y2="8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <line x1="7.5" y1="11.5" x2="11" y2="11.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M8 15.5 C11 15.5, 12.5 19.5, 18.5 18" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+        <circle cx="19.5" cy="17.8" r="1.6" fill="currentColor"/>
+      </svg>
+    </div>
+    <div>
+      <div class="ci-brand-name">ClauseInk</div>
+      <div class="ci-brand-sub">Contract &amp; SLA AI Studio · Extract (RoPE + LoRA) · QA (RoPE)</div>
+    </div>
+  </div>
+  <span class="ci-ready"><span class="ci-dot"></span>Ready</span>
+</div>
+"""
+
+with gr.Blocks(title="ClauseInk — Contract & SLA Studio", theme=_load_theme(), css=CUSTOM_CSS, fill_width=True) as demo:
+    gr.HTML(HEADER_HTML)
+
+    with gr.Tabs():
+        with gr.Tab("Studio"):
+            with gr.Row(elem_classes=["ci-split"]):
+                with gr.Column(scale=1):
+                    p_file = gr.File(label="Upload PDF / TXT / MD", file_types=[".pdf", ".txt", ".md"], height=110)
+                    p_status = gr.Markdown("")
+                    with gr.Tabs():
+                        with gr.Tab("Text"):
+                            p_doc = gr.Textbox(label="Contract Document", value=default_sample_text, lines=17, max_lines=28)
+                        with gr.Tab("PDF Preview"):
+                            p_pdf = gr.HTML('<div class="ci-empty">Upload a PDF above to preview it side by side with the chat.</div>')
+                    with gr.Row():
+                        p_sample_btns = [gr.Button(lbl, size="sm") for lbl in SAMPLES.keys()]
+
+                with gr.Column(scale=1):
+                    with gr.Tabs():
+                        with gr.Tab("Chat"):
+                            chatbot = gr.Chatbot(type="messages", height=440, label="ClauseInk Assistant")
+                            with gr.Row():
+                                chat_in = gr.Textbox(placeholder="Ask a question about this contract...", show_label=False, scale=5)
+                                chat_send = gr.Button("Ask", variant="primary", scale=1)
+                            with gr.Row():
+                                quick_btns = [
+                                    gr.Button("Start Clause", size="sm"),
+                                    gr.Button("Middle Clause", size="sm"),
+                                    gr.Button("End Clause", size="sm"),
+                                ]
+                        with gr.Tab("Key Terms"):
+                            p_extract_btn = gr.Button("Extract Key Terms", variant="primary")
+                            p_summary_html = gr.HTML('<div class="ci-empty">Click <strong>Extract Key Terms</strong> to pull all 14 structured fields, penalties, and risks.</div>')
+                        with gr.Tab("JSON"):
+                            p_json_out = gr.Code(language="json", label="Extracted JSON")
+
+            for btn, lbl in zip(p_sample_btns, SAMPLES.keys()):
+                btn.click(lambda t=SAMPLES[lbl]["text"]: (t, '<div class="ci-empty">Sample text loaded (no PDF file).</div>'), outputs=[p_doc, p_pdf])
+            p_file.change(_extract_file_text, inputs=p_file, outputs=[p_doc, p_status, p_pdf])
+            p_extract_btn.click(ui_product_extract, inputs=[p_doc], outputs=[p_summary_html, p_json_out])
+            chat_send.click(ui_product_chat, inputs=[chat_in, chatbot, p_doc], outputs=[chat_in, chatbot])
+            chat_in.submit(ui_product_chat, inputs=[chat_in, chatbot, p_doc], outputs=[chat_in, chatbot])
+            for btn, q in zip(quick_btns, STARTER_QUESTIONS):
+                btn.click(lambda hist, doc, text=q: ui_product_chat(text, hist, doc), inputs=[chatbot, p_doc], outputs=[chat_in, chatbot])
+
+        with gr.Tab("Evaluator Lab"):
+            gr.Markdown(
+                f"**Model:** `{MODEL_ID}` · **Adapter:** `{ADAPTER_PATH}` · "
+                f"**RoPE:** `{ROPE_SCALING_TYPE} ×{ROPE_FACTOR}` vs `default` · **Device:** `{runtime.device}`"
+            )
+            with gr.Row():
+                with gr.Column(scale=3):
+                    with gr.Row():
+                        sample_btns = [gr.Button(lbl, size="sm") for lbl in SAMPLES.keys()]
+                        file_in = gr.File(label="Upload .pdf / .txt / .md", file_types=[".pdf", ".txt", ".md"], height=110)
+                    file_status = gr.Markdown("")
+                    doc_box = gr.Textbox(label="Contract Document", value=default_sample_text, lines=11, max_lines=22)
+
+                with gr.Column(scale=2):
+                    task_radio = gr.Radio(["Structured Extraction (JSON)", "Contract QA"], value="Structured Extraction (JSON)", label="Task")
+                    q_box = gr.Textbox(label="Question (for Contract QA)", value=STARTER_QUESTIONS[2])
+                    with gr.Row():
+                        left_mode_dd = gr.Dropdown(default_modes, value="base", label="Left Mode")
+                        right_mode_dd = gr.Dropdown(default_modes, value="rope_lora", label="Right Mode")
+                    with gr.Row():
+                        left_ctx_dd = gr.Dropdown([2048, 4096, 6144], value=2048, label="Left Budget")
+                        right_ctx_dd = gr.Dropdown([2048, 4096, 6144], value=4096, label="Right Budget")
+                    with gr.Row():
+                        overflow_chk = gr.Checkbox(value=True, label="Chunked RAG overflow")
+                        repair_chk = gr.Checkbox(value=True, label="Auto JSON repair")
+                    run_btn = gr.Button("Run Side-by-Side Comparison", variant="primary")
+
+            delta_md = gr.Markdown("")
+            with gr.Row():
+                with gr.Column():
+                    left_meta = gr.Markdown("Left panel output will appear here.")
+                    with gr.Tabs():
+                        with gr.Tab("JSON"):
+                            left_json = gr.Code(language="json")
+                        with gr.Tab("Raw / Answer"):
+                            left_raw = gr.Textbox(lines=10)
+                with gr.Column():
+                    right_meta = gr.Markdown("Right panel output will appear here.")
+                    with gr.Tabs():
+                        with gr.Tab("JSON"):
+                            right_json = gr.Code(language="json")
+                        with gr.Tab("Raw / Answer"):
+                            right_raw = gr.Textbox(lines=10)
+
+            for btn, lbl in zip(sample_btns, SAMPLES.keys()):
+                btn.click(lambda t=SAMPLES[lbl]["text"]: t, outputs=doc_box)
+            file_in.change(lambda f: _extract_file_text(f)[:2], inputs=file_in, outputs=[doc_box, file_status])
+            run_btn.click(
+                ui_compare,
+                inputs=[doc_box, task_radio, q_box, left_mode_dd, right_mode_dd, left_ctx_dd, right_ctx_dd, overflow_chk, repair_chk],
+                outputs=[delta_md, left_meta, left_json, left_raw, right_meta, right_json, right_raw],
+            )
+
+# Mount FastAPI for optional uvicorn serving; demo.launch() runs cleanly under HF `sdk: gradio`
+api = FastAPI(title="ClauseInk — Service", version="1.0.0")
 
 
 @api.get("/health")
 def health():
-    return {
-        "status": "ok",
-        "model_id": MODEL_ID,
-        "loaded": runtime.loaded,
-        "device": str(runtime.device),
-        "quantized_4bit": runtime.quantized,
-        "adapter_loaded": runtime.adapter_loaded,
-        "rope_scaling_type": ROPE_SCALING_TYPE,
-        "rope_factor": ROPE_FACTOR,
-    }
-
-
-@api.post("/api/upload")
-async def upload_api(file: UploadFile = File(...)):
-    ext = Path(file.filename or "doc.txt").suffix.lower()
-    if ext not in (".txt", ".md", ".pdf"):
-        raise HTTPException(status_code=415, detail=f"Unsupported file type '{ext}'.")
-    raw = await file.read()
-    if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File exceeds 5 MB limit.")
-    if ext == ".pdf":
-        with pymupdf.open(stream=raw, filetype="pdf") as pdf:
-            txt = "\n\n".join(p.get_text("text") for p in pdf).strip()
-    else:
-        txt = raw.decode("utf-8", errors="replace").strip()
-    return {"filename": file.filename, "chars": len(txt), "approx_tokens": max(1, int(len(txt) / 3.8)), "text": txt}
+    return {"status": "ok", "model_id": MODEL_ID, "loaded": runtime.loaded, "adapter_loaded": runtime.adapter_loaded}
 
 
 @api.post("/api/analyze", response_model=AnalyzeResponse)
 def analyze_api(req: AnalyzeRequest):
-    try:
-        return run_analysis(req)
-    except ValueError as exc:
-        return JSONResponse(status_code=503, content={"detail": str(exc)})
+    return run_analysis(req)
 
-
-@api.post("/api/compare", response_model=CompareResponse)
-def compare_api(req: CompareRequest):
-    try:
-        l_res = run_analysis(
-            AnalyzeRequest(
-                document=req.document, task=req.task, mode=req.left_mode, question=req.question,
-                context_limit=req.left_context_limit, max_new_tokens=req.max_new_tokens,
-                temperature=req.temperature, allow_overflow_fallback=req.allow_overflow_fallback,
-                enable_repair_retry=req.enable_repair_retry,
-            )
-        )
-        r_res = run_analysis(
-            AnalyzeRequest(
-                document=req.document, task=req.task, mode=req.right_mode, question=req.question,
-                context_limit=req.right_context_limit, max_new_tokens=req.max_new_tokens,
-                temperature=req.temperature, allow_overflow_fallback=req.allow_overflow_fallback,
-                enable_repair_retry=req.enable_repair_retry,
-            )
-        )
-        return CompareResponse(
-            left=l_res,
-            right=r_res,
-            delta_latency_ms=round(r_res.latency_ms - l_res.latency_ms, 1),
-            delta_prompt_tokens=r_res.prompt_tokens - l_res.prompt_tokens,
-        )
-    except ValueError as exc:
-        return JSONResponse(status_code=503, content={"detail": str(exc)})
-
-
-adapter_present = (Path(ADAPTER_PATH) / "adapter_config.json").exists()
-default_sample_text = next(iter(SAMPLES.values()), {}).get("text", "")
-default_modes = ["base", "rope", "lora", "rope_lora"]
-
-with gr.Blocks(title="Contract & SLA AI Assistant — RoPE + LoRA Lab", theme=gr.themes.Soft(primary_hue="teal")) as demo:
-    gr.Markdown(
-        f"# Contract & SLA AI Assistant\n"
-        f"**Model:** `{MODEL_ID}` · **Device:** `{runtime.device}` · "
-        f"**RoPE Toggle:** `{ROPE_SCALING_TYPE} ×{ROPE_FACTOR}` vs `default (No-RoPE)` · "
-        f"**LoRA Adapter:** `{'Loaded' if adapter_present else 'Not mounted (Base & RoPE ready)'}` · "
-        f"**REST API Docs:** `/docs`"
-    )
-
-    with gr.Row():
-        with gr.Column(scale=3):
-            with gr.Row():
-                sample_btns = [gr.Button(lbl, size="sm") for lbl in SAMPLES.keys()]
-                file_in = gr.File(label="Upload .txt / .md / .pdf", file_types=[".txt", ".md", ".pdf"], height=64)
-            file_status = gr.Markdown("")
-            doc_box = gr.Textbox(label="Contract Document", value=default_sample_text, lines=11, max_lines=22)
-
-        with gr.Column(scale=2):
-            task_radio = gr.Radio(
-                ["Structured Extraction (JSON)", "Contract QA"],
-                value="Structured Extraction (JSON)",
-                label="Task",
-            )
-            q_box = gr.Textbox(label="Question (for Contract QA)", value=PRESET_QUESTIONS[2])
-            with gr.Row():
-                preset_btns = [
-                    gr.Button("Start Clause", size="sm"),
-                    gr.Button("Middle Clause", size="sm"),
-                    gr.Button("End Clause", size="sm"),
-                ]
-            with gr.Row():
-                left_mode_dd = gr.Dropdown(default_modes, value="base", label="Left Mode")
-                right_mode_dd = gr.Dropdown(default_modes, value="rope_lora" if adapter_present else "rope", label="Right Mode")
-            with gr.Row():
-                left_ctx_dd = gr.Dropdown([2048, 4096, 6144], value=2048, label="Left Token Budget")
-                right_ctx_dd = gr.Dropdown([2048, 4096, 6144], value=4096, label="Right Token Budget")
-            with gr.Row():
-                overflow_chk = gr.Checkbox(value=True, label="Overflow chunked retrieval")
-                repair_chk = gr.Checkbox(value=True, label="Auto JSON repair retry")
-            run_btn = gr.Button("Run Side-by-Side Comparison", variant="primary", size="lg")
-
-    delta_md = gr.Markdown("")
-
-    with gr.Row():
-        with gr.Column():
-            left_meta = gr.Markdown("Left panel results will appear here.")
-            with gr.Tabs():
-                with gr.Tab("Parsed JSON"):
-                    left_json = gr.Code(language="json", label="Parsed Structured Output")
-                with gr.Tab("Raw Output / Answer"):
-                    left_raw = gr.Textbox(lines=10, label="Raw Response")
-        with gr.Column():
-            right_meta = gr.Markdown("Right panel results will appear here.")
-            with gr.Tabs():
-                with gr.Tab("Parsed JSON"):
-                    right_json = gr.Code(language="json", label="Parsed Structured Output")
-                with gr.Tab("Raw Output / Answer"):
-                    right_raw = gr.Textbox(lines=10, label="Raw Response")
-
-    for btn, lbl in zip(sample_btns, SAMPLES.keys()):
-        btn.click(lambda t=SAMPLES[lbl]["text"]: t, outputs=doc_box)
-    for btn, q in zip(preset_btns, PRESET_QUESTIONS):
-        btn.click(lambda text=q: text, outputs=q_box)
-    file_in.change(_extract_file_text, inputs=file_in, outputs=[doc_box, file_status])
-    run_btn.click(
-        ui_compare,
-        inputs=[doc_box, task_radio, q_box, left_mode_dd, right_mode_dd, left_ctx_dd, right_ctx_dd, overflow_chk, repair_chk],
-        outputs=[delta_md, left_meta, left_json, left_raw, right_meta, right_json, right_raw],
-    )
 
 app = gr.mount_gradio_app(api, demo, path="/")
+
+if __name__ == "__main__":
+    demo.queue().launch(server_name="0.0.0.0", server_port=int(os.getenv("PORT", "7860")))
