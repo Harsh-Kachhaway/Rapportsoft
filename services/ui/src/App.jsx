@@ -51,6 +51,11 @@ function ResultCard({ title, res, otherParsed, task, sideId }) {
         <div className="result-title">
           <span>{title}</span>
           <span className="pill">{res.mode.toUpperCase()} · {res.active_max_context} tok</span>
+          <span className={`pill ${res.rope_enabled ? 'ok' : ''}`}>
+            {res.rope_enabled
+              ? `RoPE: ${res.rope_type} ×${res.rope_factor} (scale ${res.attention_scaling})`
+              : 'No-RoPE (native)'}
+          </span>
         </div>
         {task === 'extract' && (
           <span className={`pill ${res.schema_valid ? 'ok' : 'err'}`}>
@@ -216,7 +221,7 @@ export default function App() {
   const [question, setQuestion] = useState(PRESET_QUESTIONS[2].q);
 
   const [leftMode, setLeftMode] = useState('base');
-  const [rightMode, setRightMode] = useState('lora');
+  const [rightMode, setRightMode] = useState('rope_lora');
   const [leftCtx, setLeftCtx] = useState(2048);
   const [rightCtx, setRightCtx] = useState(4096);
   const [allowOverflow, setAllowOverflow] = useState(true);
@@ -234,7 +239,7 @@ export default function App() {
         setHealth(data);
         const adapterLoaded = Boolean(data?.model_server?.adapter_loaded);
         if (!adapterLoaded) {
-          setRightMode('base');
+          setRightMode('rope');
         }
       })
       .catch(() => setHealth({ status: 'offline' }));
@@ -256,6 +261,9 @@ export default function App() {
   const meterPct = Math.min(100, (estTokens / 6144) * 100);
   const meterClass = estTokens > 4096 ? 'err' : estTokens > 2048 ? 'warn' : '';
   const adapterLoaded = Boolean(health?.model_server?.adapter_loaded);
+  const ropeInfo = health?.model_server?.rope_scaling;
+  const ropeAvailable = Boolean(ropeInfo?.enabled);
+  const ropeLabel = ropeAvailable ? `${ropeInfo.rope_type} ×${ropeInfo.factor}` : 'disabled';
   const modelId = health?.model_server?.model_id || 'Qwen/Qwen2.5-3B-Instruct';
 
   async function handleFileUpload(e) {
@@ -332,9 +340,12 @@ export default function App() {
             <Activity size={14} />
             API: {health?.status || 'checking'}
           </span>
+          <span className={`pill ${ropeAvailable ? 'ok' : 'warn'}`}>
+            RoPE: {ropeLabel}
+          </span>
           <span className={`pill ${adapterLoaded ? 'ok' : 'warn'}`}>
             {adapterLoaded ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
-            LoRA: {adapterLoaded ? 'Loaded' : 'Not Mounted (Base Only)'}
+            LoRA: {adapterLoaded ? 'Loaded' : 'Not Mounted (Base/RoPE Only)'}
           </span>
           {health?.model_server?.device && (
             <span className="pill">
@@ -453,18 +464,30 @@ export default function App() {
               <div>
                 <label className="field-label" htmlFor="left-mode">Left Panel Model</label>
                 <select id="left-mode" value={leftMode} onChange={(e) => setLeftMode(e.target.value)}>
-                  <option value="base">Base (Unmodified)</option>
+                  <option value="base">Base (No-RoPE)</option>
+                  <option value="rope" disabled={!ropeAvailable}>
+                    Base + RoPE ({ropeLabel})
+                  </option>
                   <option value="lora" disabled={!adapterLoaded}>
-                    LoRA Adapted {!adapterLoaded ? '(not mounted)' : ''}
+                    LoRA (No-RoPE) {!adapterLoaded ? '(not mounted)' : ''}
+                  </option>
+                  <option value="rope_lora" disabled={!adapterLoaded || !ropeAvailable}>
+                    LoRA + RoPE ({ropeLabel}) {!adapterLoaded ? '(not mounted)' : ''}
                   </option>
                 </select>
               </div>
               <div>
                 <label className="field-label" htmlFor="right-mode">Right Panel Model</label>
                 <select id="right-mode" value={rightMode} onChange={(e) => setRightMode(e.target.value)}>
-                  <option value="base">Base (Unmodified)</option>
+                  <option value="base">Base (No-RoPE)</option>
+                  <option value="rope" disabled={!ropeAvailable}>
+                    Base + RoPE ({ropeLabel})
+                  </option>
                   <option value="lora" disabled={!adapterLoaded}>
-                    LoRA Adapted {!adapterLoaded ? '(not mounted)' : ''}
+                    LoRA (No-RoPE) {!adapterLoaded ? '(not mounted)' : ''}
+                  </option>
+                  <option value="rope_lora" disabled={!adapterLoaded || !ropeAvailable}>
+                    LoRA + RoPE ({ropeLabel}) {!adapterLoaded ? '(not mounted)' : ''}
                   </option>
                 </select>
               </div>

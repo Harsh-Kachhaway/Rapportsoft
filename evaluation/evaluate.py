@@ -53,10 +53,10 @@ LIST_FIELDS = ["key_penalties", "notable_risks"]
 
 # Evaluation configurations: (label, model_mode, context_limit)
 DEFAULT_CONFIGS = [
-    ("base_2k", "base", 2048),
-    ("base_4k", "base", 4096),
-    ("lora_2k", "lora", 2048),
-    ("lora_4k", "lora", 4096),
+    ("base", "base", 4096),
+    ("rope", "rope", 4096),
+    ("lora", "lora", 4096),
+    ("rope_lora", "rope_lora", 4096),
 ]
 
 
@@ -259,9 +259,11 @@ def make_plots(summary: dict[str, Any], needle_grid: dict[str, Any], labels: lis
 
 def write_report(summary: dict[str, Any], needle_grid: dict[str, Any], failures: list[dict[str, Any]], labels: list[str]) -> None:
     lines = [
-        "# Evaluation Report — Qwen2.5-3B-Instruct (Base vs QLoRA)",
+        "# Evaluation Report — Qwen2.5-3B-Instruct (Base vs RoPE vs LoRA vs RoPE+LoRA)",
         "",
         "Model: `Qwen/Qwen2.5-3B-Instruct` (4-bit NF4 local inference on RTX 2050 4 GB VRAM; 32,768 native context).",
+        "All 4 modes (`base`, `rope`, `lora`, `rope_lora`) share one base model in VRAM with instant runtime `RoPESwitcher` + PEFT adapter toggling.",
+        "*(Engineering note: Qwen2.5-3B already supports 32K natively, so this report measures honestly whether enabling RoPE scaling at 1K–4K helps, stays flat, or slightly shifts recall/perplexity compared to native No-RoPE.)*",
         "Held-out test sets use **disjoint vendor/customer entities, boilerplate clauses, and wording templates** from training.",
         "",
         "## 1. Summary Benchmark Table",
@@ -325,11 +327,11 @@ def write_report(summary: dict[str, Any], needle_grid: dict[str, Any], failures:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-server-url", default="http://localhost:8001")
-    parser.add_argument("--only-base", action="store_true", help="Evaluate base_2k and base_4k only (before adapter is mounted)")
+    parser.add_argument("--only-base", action="store_true", help="Evaluate base & rope only (before adapter is mounted)")
     parser.add_argument("--max-per-split", type=int, default=0)
     args = parser.parse_args()
 
-    configs = [c for c in DEFAULT_CONFIGS if c[1] == "base"] if args.only_base else DEFAULT_CONFIGS
+    configs = [c for c in DEFAULT_CONFIGS if c[1] in ("base", "rope")] if args.only_base else DEFAULT_CONFIGS
     labels = [c[0] for c in configs]
 
     test_short = load_jsonl(DATA_DIR / "test_short.jsonl")

@@ -1,15 +1,16 @@
-"""Model Serving Layer for Qwen2.5-3B-Instruct (4-bit NF4 / FP16 / CPU) + PEFT LoRA Toggle.
+"""Model Serving Layer for Qwen2.5-3B-Instruct (4-bit NF4 / FP16 / CPU).
 
-Shares a SINGLE base model in VRAM (~2.2-2.6 GB in 4-bit NF4) and toggles:
-  - base : Unmodified base model (LoRA adapter disabled)
-  - lora : Base model + trained LoRA adapter (domain JSON extraction + grounded QA)
-
-Also supports optional RoPE scaling via env vars (ROPE_SCALING_TYPE, ROPE_FACTOR)
-for shorter-context base models, while defaulting cleanly to 'none' for Qwen2.5 (32K native).
+Shares a SINGLE base model in VRAM (~2.2-2.6 GB in 4-bit NF4) and toggles ALL 4 modes
+instantly with zero weight duplication:
+  - base      : Unmodified base model, native RoPE (no scaling), LoRA disabled
+  - rope      : Unmodified base model, scaled RoPE (yarn/dynamic/linear), LoRA disabled
+  - lora      : Base model + LoRA adapter, native RoPE (no scaling)
+  - rope_lora : Base model + LoRA adapter, scaled RoPE (yarn/dynamic/linear)
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -24,7 +25,7 @@ from peft import PeftModel
 from pydantic import BaseModel, Field
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from rope_utils import build_rope_scaling_config
+from rope_utils import RoPESwitcher
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("model-server")
@@ -33,13 +34,13 @@ MODEL_ID = os.getenv("MODEL_ID", "Qwen/Qwen2.5-3B-Instruct")
 ADAPTER_PATH = os.getenv("ADAPTER_PATH", "/models/lora_adapter")
 DEVICE_PREF = os.getenv("DEVICE", "auto").strip().lower()
 QUANTIZE_4BIT = os.getenv("QUANTIZE_4BIT", "true").strip().lower() in ("1", "true", "yes")
-ROPE_SCALING_TYPE = os.getenv("ROPE_SCALING_TYPE", "none").strip().lower()
-ROPE_FACTOR = float(os.getenv("ROPE_FACTOR", "1.0"))
+ROPE_SCALING_TYPE = os.getenv("ROPE_SCALING_TYPE", "yarn").strip().lower()
+ROPE_FACTOR = float(os.getenv("ROPE_FACTOR", "2.0"))
 NATIVE_MAX_CONTEXT = int(os.getenv("NATIVE_MAX_CONTEXT", "32768"))
 MAX_CONTEXT_LENGTH = int(os.getenv("MAX_CONTEXT_LENGTH", "4096"))
-DEFAULT_MODE = os.getenv("DEFAULT_MODE", "lora").strip().lower()
+DEFAULT_MODE = os.getenv("DEFAULT_MODE", "rope_lora").strip().lower()
 
-ModeName = Literal["base", "lora"]
+ModeName = Literal["base", "rope", "lora", "rope_lora"]
 
 
 class Message(BaseModel):
@@ -49,12 +50,12 @@ class Message(BaseModel):
 
 class TokenizeRequest(BaseModel):
     text: str
-    mode: ModeName = "lora"
+    mode: ModeName = "rope_lora"
     context_limit: int | None = Field(default=None, ge=256, le=32768)
 
 
 class GenerateRequest(BaseModel):
-    mode: ModeName = "lora"
+    mode: ModeName = "rope_lora"
     messages: list[Message] = Field(..., min_length=1)
     max_new_tokens: int = Field(default=384, ge=1, le=2048)
     temperature: float = Field(default=0.0, ge=0.0, le=1.5)
@@ -69,10 +70,10 @@ class ModelRuntime:
         self.quantized = False
         self.adapter_loaded = False
         self.adapter_meta: dict[str, Any] | None = None
-        self.rope_config: dict[str, Any] | None = None
         self.native_max_pos = NATIVE_MAX_CONTEXT
         self.tokenizer: AutoTokenizer | None = None
         self.model: Any = None
+        self.rope_switcher: RoPESwitcher | None = None
         self._load()
 
     def _resolve_device(self) -> torch.device:
@@ -92,15 +93,9 @@ class ModelRuntime:
             self.tokenizer.pad_token = self.tokenizer.eos_token
 
         config = AutoConfig.from_pretrained(MODEL_ID)
+        # Ensure we always load with native untouched rope_scaling=None so switcher owns toggling
+        config.rope_scaling = None
         self.native_max_pos = int(getattr(config, "max_position_embeddings", NATIVE_MAX_CONTEXT))
-
-        # Apply optional RoPE scaling if configured via env vars
-        self.rope_config = build_rope_scaling_config(
-            ROPE_SCALING_TYPE, ROPE_FACTOR, self.native_max_pos
-        )
-        if self.rope_config is not None:
-            logger.info("Applying RoPE scaling config: %s", self.rope_config)
-            config.rope_scaling = self.rope_config
 
         use_4bit = False
         quant_cfg = None
@@ -108,7 +103,7 @@ class ModelRuntime:
             try:
                 from transformers import BitsAndBytesConfig
 
-                # RTX 2050 is Turing (sm_75): use float16 compute dtype (no native bfloat16 tensor cores)
+                # RTX 2050 is Turing (sm_75): float16 compute dtype (no native bf16 tensor cores)
                 quant_cfg = BitsAndBytesConfig(
                     load_in_4bit=True,
                     bnb_4bit_quant_type="nf4",
@@ -120,11 +115,12 @@ class ModelRuntime:
                 logger.warning("bitsandbytes 4-bit unavailable (%s); falling back to FP16.", exc)
 
         logger.info(
-            "Loading %s (device=%s, 4bit=%s, max_context=%d) ...",
+            "Loading %s (device=%s, 4bit=%s, rope_config=%s x%.2f) ...",
             MODEL_ID,
             self.device,
             use_4bit,
-            MAX_CONTEXT_LENGTH,
+            ROPE_SCALING_TYPE,
+            ROPE_FACTOR,
         )
         load_kwargs: dict[str, Any] = {
             "config": config,
@@ -155,21 +151,32 @@ class ModelRuntime:
             self.adapter_loaded = True
             meta_file = adapter_dir / "adapter_meta.json"
             if meta_file.exists():
-                import json
-
                 self.adapter_meta = json.loads(meta_file.read_text(encoding="utf-8"))
         else:
             logger.warning(
-                "No LoRA adapter found at %s (adapter_config.json missing). Serving base model only until adapter is mounted.",
+                "No LoRA adapter found at %s (adapter_config.json missing). Serving base & rope modes only.",
                 adapter_dir,
             )
             self.model = base_model
 
-        logger.info("Model ready. adapter_loaded=%s, quantized_4bit=%s", self.adapter_loaded, self.quantized)
+        # Initialize runtime RoPE vs No-RoPE switcher
+        self.rope_switcher = RoPESwitcher(
+            model=self.model,
+            base_config=config,
+            rope_scaling_type=ROPE_SCALING_TYPE,
+            rope_factor=ROPE_FACTOR,
+            native_max_context=self.native_max_pos,
+        )
+        logger.info(
+            "Model ready. adapter_loaded=%s, quantized_4bit=%s, rope_scaled=%s",
+            self.adapter_loaded,
+            self.quantized,
+            self.rope_switcher.scaled_info,
+        )
 
     def effective_context_limit(self, requested: int | None) -> int:
         if requested is not None:
-            return min(int(requested), self.native_max_pos if self.rope_config is None else max(MAX_CONTEXT_LENGTH, int(requested)))
+            return max(256, min(int(requested), self.native_max_pos))
         return MAX_CONTEXT_LENGTH
 
     def count_tokens(self, text: str) -> int:
@@ -177,14 +184,18 @@ class ModelRuntime:
         return len(self.tokenizer(text, add_special_tokens=False)["input_ids"])
 
     def generate(self, req: GenerateRequest) -> dict[str, Any]:
-        assert self.tokenizer is not None and self.model is not None
+        assert self.tokenizer is not None and self.model is not None and self.rope_switcher is not None
 
-        if req.mode == "lora" and not self.adapter_loaded:
+        use_lora = req.mode in ("lora", "rope_lora")
+        use_rope = req.mode in ("rope", "rope_lora")
+
+        if use_lora and not self.adapter_loaded:
             raise HTTPException(
                 status_code=503,
                 detail=(
                     f"LoRA adapter is not loaded yet (expected adapter_config.json in {ADAPTER_PATH}). "
-                    "Train with notebooks/train_lora_colab.ipynb and place the adapter files there, or use mode='base'."
+                    "Train with notebooks/train_lora_colab.ipynb and extract into models/lora_adapter/, "
+                    "or select mode='base' / mode='rope'."
                 ),
             )
 
@@ -211,7 +222,6 @@ class ModelRuntime:
                         status_code=413,
                         detail=f"Prompt has {raw_prompt_tokens} tokens, exceeding allowed limit {max_prompt_len}.",
                     )
-                # Keep the trailing tokens (most recent instructions/question) plus leading system header
                 head_keep = min(192, max_prompt_len // 5)
                 tail_keep = max_prompt_len - head_keep
                 input_ids = torch.cat([input_ids[:, :head_keep], input_ids[:, -tail_keep:]], dim=1)
@@ -239,18 +249,19 @@ class ModelRuntime:
 
             adapter_ctx = (
                 self.model.disable_adapter()
-                if (req.mode == "base" and self.adapter_loaded)
+                if (not use_lora and self.adapter_loaded)
                 else nullcontext()
             )
 
-            t0 = time.perf_counter()
-            with torch.inference_mode(), adapter_ctx:
-                output_ids = self.model.generate(
-                    input_ids=input_ids,
-                    attention_mask=attention_mask,
-                    **gen_kwargs,
-                )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            with self.rope_switcher.use(use_rope) as rope_state:
+                t0 = time.perf_counter()
+                with torch.inference_mode(), adapter_ctx:
+                    output_ids = self.model.generate(
+                        input_ids=input_ids,
+                        attention_mask=attention_mask,
+                        **gen_kwargs,
+                    )
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
             new_tokens = output_ids[0, prompt_tokens:]
             completion_tokens = int(new_tokens.shape[0])
@@ -266,6 +277,11 @@ class ModelRuntime:
             "mode": req.mode,
             "model_id": MODEL_ID,
             "quantized_4bit": self.quantized,
+            "rope_enabled": rope_state["rope_enabled"],
+            "rope_type": rope_state["rope_type"],
+            "rope_factor": rope_state["rope_factor"],
+            "attention_scaling": rope_state["attention_scaling"],
+            "inv_freq_norm": rope_state["inv_freq_norm"],
             "active_max_context": ctx_limit,
             "original_prompt_tokens": raw_prompt_tokens,
             "prompt_tokens": prompt_tokens,
@@ -296,7 +312,7 @@ def health():
         "quantized_4bit": runtime.quantized,
         "native_max_context": runtime.native_max_pos,
         "max_context_length": MAX_CONTEXT_LENGTH,
-        "rope_scaling": runtime.rope_config,
+        "rope_scaling": runtime.rope_switcher.scaled_info if runtime.rope_switcher else None,
         "adapter_loaded": runtime.adapter_loaded,
         "adapter_path": ADAPTER_PATH,
         "vram_allocated_mb": vram_alloc,
@@ -305,28 +321,22 @@ def health():
 
 @app.get("/modes")
 def modes():
+    rope_info = runtime.rope_switcher.scaled_info if runtime.rope_switcher else {}
+    r_label = f"{rope_info.get('rope_type', 'none')} ×{rope_info.get('factor', 1.0)}"
     return {
         "model_id": MODEL_ID,
         "quantized_4bit": runtime.quantized,
         "native_max_context": runtime.native_max_pos,
         "default_max_context": MAX_CONTEXT_LENGTH,
-        "default_mode": DEFAULT_MODE if (DEFAULT_MODE != "lora" or runtime.adapter_loaded) else "base",
-        "rope_scaling": runtime.rope_config,
+        "default_mode": DEFAULT_MODE if (DEFAULT_MODE in ("base", "rope") or runtime.adapter_loaded) else "rope",
+        "rope_scaling": rope_info,
         "adapter_loaded": runtime.adapter_loaded,
         "adapter_meta": runtime.adapter_meta,
         "modes": [
-            {
-                "id": "base",
-                "label": "Base (Unmodified)",
-                "available": True,
-                "description": f"Unmodified {MODEL_ID} ({'4-bit NF4' if runtime.quantized else 'FP16/CPU'})",
-            },
-            {
-                "id": "lora",
-                "label": "LoRA Adapted (MSA + CUAD)",
-                "available": runtime.adapter_loaded,
-                "description": "QLoRA fine-tuned adapter for strict JSON extraction & grounded contract QA",
-            },
+            {"id": "base", "label": "Base (No-RoPE)", "available": True, "description": "Unmodified base model with native RoPE"},
+            {"id": "rope", "label": f"Base + RoPE ({r_label})", "available": bool(rope_info.get("enabled")), "description": "Base model with scaled RoPE frequencies"},
+            {"id": "lora", "label": "LoRA (No-RoPE)", "available": runtime.adapter_loaded, "description": "LoRA-adapted model with native RoPE"},
+            {"id": "rope_lora", "label": f"LoRA + RoPE ({r_label})", "available": runtime.adapter_loaded and bool(rope_info.get("enabled")), "description": "LoRA-adapted model with scaled RoPE"},
         ],
     }
 

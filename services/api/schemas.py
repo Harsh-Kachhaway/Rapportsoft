@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from pydantic import BaseModel, Field
 
-ModeName = Literal["base", "lora"]
+ModeName = Literal["base", "rope", "lora", "rope_lora"]
 TaskName = Literal["extract", "qa"]
 
 
@@ -52,7 +52,7 @@ def get_extraction_schema_prompt() -> str:
 class AnalyzeRequest(BaseModel):
     document: str = Field(..., min_length=20, max_length=250_000, description="Raw contract text.")
     task: TaskName = Field(default="extract")
-    mode: ModeName = Field(default="lora")
+    mode: ModeName = Field(default="rope_lora")
     question: str | None = Field(default=None, max_length=1000)
     session_id: str | None = Field(default=None, max_length=128)
     context_limit: int = Field(default=4096, ge=512, le=16384, description="Token budget cap for this request.")
@@ -73,7 +73,7 @@ class CompareRequest(BaseModel):
     task: TaskName = Field(default="extract")
     question: str | None = Field(default=None, max_length=1000)
     left_mode: ModeName = Field(default="base")
-    right_mode: ModeName = Field(default="lora")
+    right_mode: ModeName = Field(default="rope_lora")
     left_context_limit: int = Field(default=4096, ge=512, le=16384)
     right_context_limit: int = Field(default=4096, ge=512, le=16384)
     max_new_tokens: int = Field(default=384, ge=32, le=1024)
@@ -90,6 +90,10 @@ class AnalyzeResponse(BaseModel):
     schema_valid: bool | None = None
     validation_errors: list[str] = Field(default_factory=list)
     repair_attempted: bool = False
+    rope_enabled: bool = False
+    rope_type: str = "default"
+    rope_factor: float = 1.0
+    attention_scaling: float = 1.0
     context_strategy: Literal["direct", "chunked_retrieval", "truncated_direct"]
     active_max_context: int
     original_doc_tokens: int
