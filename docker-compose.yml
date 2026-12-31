@@ -1,0 +1,83 @@
+services:
+  model-server:
+    build:
+      context: ./services/model_server
+      dockerfile: Dockerfile
+    container_name: contract-model-server
+    environment:
+      - MODEL_ID=${MODEL_ID:-Qwen/Qwen2.5-3B-Instruct}
+      - ADAPTER_PATH=${ADAPTER_PATH:-/models/lora_adapter}
+      - DEVICE=${DEVICE:-auto}
+      - QUANTIZE_4BIT=${QUANTIZE_4BIT:-true}
+      - ROPE_SCALING_TYPE=${ROPE_SCALING_TYPE:-none}
+      - ROPE_FACTOR=${ROPE_FACTOR:-1.0}
+      - NATIVE_MAX_CONTEXT=${NATIVE_MAX_CONTEXT:-32768}
+      - MAX_CONTEXT_LENGTH=${MAX_CONTEXT_LENGTH:-4096}
+      - DEFAULT_MODE=${DEFAULT_MODE:-lora}
+      - HF_HOME=/hf_cache
+    volumes:
+      - ./models/lora_adapter:/models/lora_adapter:ro
+      - hf_cache:/hf_cache
+    expose:
+      - "8001"
+    networks:
+      - contract-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile
+    container_name: contract-orchestration-api
+    environment:
+      - MODEL_SERVER_URL=http://model-server:8001
+      - MAX_UPLOAD_BYTES=${MAX_UPLOAD_BYTES:-5242880}
+      - SAMPLES_DIR=/app/data/samples
+    volumes:
+      - ./data/samples:/app/data/samples:ro
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      model-server:
+        condition: service_healthy
+    networks:
+      - contract-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: ./services/ui
+      dockerfile: Dockerfile
+    container_name: contract-testing-ui
+    ports:
+      - "${UI_PORT:-3000}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - contract-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ > /dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+networks:
+  contract-net:
+    driver: bridge
+
+volumes:
+  hf_cache:

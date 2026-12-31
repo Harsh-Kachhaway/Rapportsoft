@@ -1,0 +1,80 @@
+{
+  "short": {
+    "filename": "sample_short_1k.txt",
+    "approx_tokens": 1096,
+    "expected": {
+      "agreement_title": "Enterprise Platform Services Agreement",
+      "vendor_name": "Kodiak Security Systems LLC",
+      "customer_name": "Falcon Manufacturing Group Inc.",
+      "effective_date": "2026-09-01",
+      "initial_term_months": 48,
+      "payment_terms_days": 30,
+      "sla_uptime_percent": 99.9,
+      "data_breach_notice_hours": 12,
+      "auto_renewal": true,
+      "governing_law": "State of Massachusetts",
+      "liability_cap": "$1,200,000 fixed cap",
+      "termination_notice_days": 45,
+      "key_penalties": [
+        "2% monthly late fee after 15 days grace",
+        "$5,000 per missed regulatory deadline"
+      ],
+      "notable_risks": [
+        "Unilateral pricing increase up to 8% at renewal",
+        "Auto-renewal with short opt-out window"
+      ]
+    }
+  },
+  "extended": {
+    "filename": "sample_extended_3k.txt",
+    "approx_tokens": 3271,
+    "expected": {
+      "agreement_title": "Master Subscription and Service Level Agreement",
+      "vendor_name": "Tamarack Digital Platforms Ltd.",
+      "customer_name": "Marigold Retail Enterprises",
+      "effective_date": "2024-09-21",
+      "initial_term_months": 12,
+      "payment_terms_days": 60,
+      "sla_uptime_percent": 99.9,
+      "data_breach_notice_hours": 72,
+      "auto_renewal": true,
+      "governing_law": "Commonwealth of Virginia",
+      "liability_cap": "18 months of fees paid",
+      "termination_notice_days": 30,
+      "key_penalties": [
+        "10% monthly credit if uptime < 99.5%",
+        "2% monthly late fee after 15 days grace"
+      ],
+      "notable_risks": [
+        "Auto-renewal with short opt-out window",
+        "Unilateral pricing increase up to 8% at renewal"
+      ]
+    }
+  },
+  "overflow": {
+    "filename": "sample_overflow_5k.txt",
+    "approx_tokens": 5091,
+    "expected": {
+      "agreement_title": "Cloud Software Hosting and Support Agreement",
+      "vendor_name": "Opaline Cloud Technologies Corp.",
+      "customer_name": "Timberline Energy LLC",
+      "effective_date": "2023-09-05",
+      "initial_term_months": 24,
+      "payment_terms_days": 45,
+      "sla_uptime_percent": 99.9,
+      "data_breach_notice_hours": 12,
+      "auto_renewal": true,
+      "governing_law": "Republic of Singapore",
+      "liability_cap": "3x quarterly subscription fees",
+      "termination_notice_days": 60,
+      "key_penalties": [
+        "10% monthly credit if uptime < 99.5%",
+        "5% credit for uptime 99.5%-99.89%"
+      ],
+      "notable_risks": [
+        "Unilateral subprocessor changes",
+        "Broad IP assignment for feedback"
+      ]
+    }
+  }
+}

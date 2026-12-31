@@ -1,0 +1,66 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter / Colab artifacts
+.ipynb_checkpoints/
+
+# Node.js / Vite frontend
+node_modules/
+services/ui/node_modules/
+services/ui/dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment & secrets (keep .env.example)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Model weights, adapters, archives & HF caches
+models/lora_adapter/*
+!models/lora_adapter/.gitkeep
+!models/lora_adapter/adapter_meta.json
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+*.onnx
+*.ckpt
+*.h5
+*.parquet
+*.zip
+*.tar
+*.tar.gz
+*.7z
+hf_cache/
+.cache/
+wandb/
+
+# Docker local volumes / temp files
+*.log
+tmp/
+temp/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/

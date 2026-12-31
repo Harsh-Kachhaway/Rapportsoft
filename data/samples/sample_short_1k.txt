@@ -1,0 +1,23 @@
+=== Enterprise Platform Services Agreement ===
+
+Article I — Contracting Entities & Commencement.
+Effective 2026-09-01, this Enterprise Platform Services Agreement binds Kodiak Security Systems LLC, acting as service provider ("Vendor"), and Falcon Manufacturing Group Inc., acting as subscribing enterprise ("Customer").
+
+Article II — Commercial Duration & Billing.
+The committed initial term runs for 48 consecutive months from the Effective Date. Customer shall settle all valid invoices within Net 30 calendar days from receipt.
+
+Section 3. Scope of Subscription License.
+Subject to timely remittance of applicable Order Form fees and ongoing compliance with this contract, Vendor extends to Customer a non-exclusive, non-transferable, worldwide right during the Subscription Term to permit named seats to access the hosted software environment solely for internal enterprise workflows. Usage metrics are metered monthly against contracted capacity tiers including API request throughput, active tenant environments, and encrypted object storage allocations. Overage consumption exceeding contracted baselines by more than ten percent (10%) will be billed at the pro-rata list rate specified on the active Order Form unless upgraded via mutual written amendment prior to the next billing cycle.
+
+Section 5. Insurance Coverage Requirements.
+Throughout the Term and for one (1) year thereafter, Vendor agrees to maintain commercial general liability insurance with minimum limits of $2,000,000 per occurrence, technology errors and omissions plus cyber liability coverage of at least $5,000,000 in the aggregate, and statutory workers' compensation insurance as mandated by applicable law. All policies shall be underwritten by insurers rated A- or higher by A.M. Best. Upon Customer's annual request, Vendor shall deliver updated certificates of insurance evidencing continuous active coverage without material reduction in limits or deductibles during the contract period.
+
+Article — Availability Commitment, Breach Reporting & Remedies.
+Production services are warranted at 99.9% monthly uptime measured continuously from external synthetic probes. Should a confirmed data breach compromise Customer Data, Vendor must deliver formal incident notification within no more than 12 hours. Renewal Mechanism: Following the Initial Term, this Agreement shall automatically renew for successive twelve (12)-month renewal terms unless either party provides timely written notice of non-renewal. Financial Remedies & Penalties: Customer is entitled to or subject to a late fee of 2.0% per month applied after a 15-day grace period, as well as liquidated damages of $5,000 USD per missed regulatory reporting milestone.
+
+Section 4. Data Portability and Transition Assistance.
+Upon expiration or effective termination of this Agreement for any reason, Vendor shall maintain read-only administrative access for thirty (30) calendar days enabling Customer to export all structured records in open, machine-readable formats including JSON, CSV, and Parquet archives. Extended migration engineering assistance exceeding twenty (20) consulting hours shall be quoted separately under a mutually signed Statement of Work at Vendor's standard time-and-materials rates. Following the export window, Vendor will initiate cryptographic erasure of active production tenant volumes and issue a signed certificate of destruction upon written request from Customer's privacy officer.
+
+Article — Exit Notice, Liability Ceiling & Legal Forum.
+Advance written notice of 45 days is strictly required to prevent renewal or exercise permitted termination. Maximum aggregate liability of either party arising under or relating to this contract is capped at a cumulative ceiling not to exceed $1,200,000 USD for all causes of action. Legal disputes shall be interpreted under the substantive laws of the State of Massachusetts.
+Schedule of Special Conditions: First, Vendor may increase renewal subscription fees by up to 8% upon written notice without Customer consent. Second, Failure to submit written non-renewal notice strictly prior to the deadline locks Customer into a full renewal cycle.
