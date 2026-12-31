@@ -13,6 +13,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Remove mismatched preinstalled torchvision/torchaudio (unused by text-only LLM server)
 RUN pip uninstall -y torchvision torchaudio || true
 
+# transformers 5.x apply_chat_template requires jinja2>=3.1.6 (base image ships 3.1.4)
+RUN pip install --no-cache-dir -U "jinja2>=3.1.6"
+
+# Provide gcc + libc headers so Triton can JIT-compile CudaUtils on first /generate
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+
 COPY rope_utils.py app.py ./
 
 EXPOSE 8001

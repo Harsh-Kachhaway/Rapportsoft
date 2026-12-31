@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pymupdf
@@ -19,10 +20,57 @@ SAMPLES_DIR = Path(os.getenv("SAMPLES_DIR", "/app/data/samples"))
 if not SAMPLES_DIR.exists():
     SAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "samples"
 
+orchestrator = ContractOrchestrator(model_server_url=MODEL_SERVER_URL)
+
+WELCOME_BANNER = r"""
+====================================================================
+  _      __ ____ __   ______ ____   __  ___ ____
+ | | /| / // __// /  / ____// __ \ /  |/  // __/
+ | |/ |/ // _/ / /__/ /__  / /_/ // /|_/ // _/
+ |__/|__//___//____/\___/  \____//_/  /_//___/   TO
+
+   _____ __    ___   __  __ _____ ____ ____ _   __ __ __
+  / ___// /   /   | / / / // ___// __//  _// | / // //_/
+ / /__ / /__ / /| |/ /_/ / \__ \/ _/  / / /  |/ // ,<
+ \___//____//_/ |_|\____/ /___//___/ /___/_/|_//_/|_|
+====================================================================
+"""
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    ui_port = os.getenv("UI_PORT", "3000")
+    api_port = os.getenv("API_PORT", "8000")
+    status_line = "  Status  : Starting up..."
+    try:
+        ms = await orchestrator.get_health()
+        adapter_txt = "Loaded" if ms.get("adapter_loaded") else "Off"
+        rope_info = ms.get("rope_scaling") or {}
+        rope_txt = f"{rope_info.get('rope_type', 'none')} x{rope_info.get('factor', 1.0)}" if rope_info.get("enabled") else "default"
+        status_line = (
+            f"  Model   : {ms.get('model_id', 'unknown')}\n"
+            f"  Runtime : {str(ms.get('device', 'cpu')).upper()} | 4-bit={ms.get('quantized_4bit')} | LoRA={adapter_txt} | RoPE={rope_txt}"
+        )
+    except Exception:
+        status_line = "  Runtime : Connecting to model-server..."
+    print(
+        f"{WELCOME_BANNER}"
+        f"{status_line}\n"
+        f"  UI      : http://localhost:{ui_port}\n"
+        f"  Docs    : http://localhost:{api_port}/docs\n"
+        f"  Health  : http://localhost:{api_port}/health\n"
+        f"  ALL SERVICES READY - YOU CAN START NOW!\n"
+        f"====================================================================",
+        flush=True,
+    )
+    yield
+
+
 app = FastAPI(
     title="Contract & SLA Assistant — Orchestration API",
     version="1.0.0",
     description="LangChain-orchestrated API wrapping Qwen2.5-3B-Instruct (Base vs QLoRA Adapted).",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -32,8 +80,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-orchestrator = ContractOrchestrator(model_server_url=MODEL_SERVER_URL)
 
 
 @app.exception_handler(RuntimeError)

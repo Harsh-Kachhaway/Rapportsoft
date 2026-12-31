@@ -6,7 +6,8 @@ services:
     container_name: contract-model-server
     environment:
       - MODEL_ID=${MODEL_ID:-unsloth/Qwen2.5-3B-Instruct-bnb-4bit}
-      - ADAPTER_PATH=${ADAPTER_PATH:-/models/lora_adapter}
+      - ADAPTER_PATH=/models/lora_adapter
+      - ADAPTER_HUB_FALLBACK=${ADAPTER_HUB_FALLBACK:-harsh8001/qwen2.5-3b-contract-lora}
       - DEVICE=${DEVICE:-auto}
       - QUANTIZE_4BIT=${QUANTIZE_4BIT:-true}
       - ROPE_SCALING_TYPE=${ROPE_SCALING_TYPE:-yarn}
@@ -24,10 +25,10 @@ services:
       - contract-net
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
-      interval: 15s
+      interval: 20s
       timeout: 5s
       retries: 60
-      start_period: 120s
+      start_period: 600s
     restart: unless-stopped
 
   api:

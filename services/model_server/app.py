@@ -38,6 +38,7 @@ if not Path(_DEFAULT_ADAPTER).exists():
 
 MODEL_ID = os.getenv("MODEL_ID", "unsloth/Qwen2.5-3B-Instruct-bnb-4bit")
 ADAPTER_PATH = os.getenv("ADAPTER_PATH", _DEFAULT_ADAPTER)
+ADAPTER_HUB_FALLBACK = os.getenv("ADAPTER_HUB_FALLBACK", "harsh8001/qwen2.5-3b-contract-lora").strip()
 DEVICE_PREF = os.getenv("DEVICE", "auto").strip().lower()
 QUANTIZE_4BIT = os.getenv("QUANTIZE_4BIT", "true").strip().lower() in ("1", "true", "yes")
 ROPE_SCALING_TYPE = os.getenv("ROPE_SCALING_TYPE", "yarn").strip().lower()
@@ -99,8 +100,13 @@ class ModelRuntime:
             self.tokenizer.pad_token = self.tokenizer.eos_token
 
         config = AutoConfig.from_pretrained(MODEL_ID)
-        # Ensure we always load with native untouched rope_scaling=None so switcher owns toggling
-        config.rope_scaling = None
+        # Keep native untouched RoPE state without wiping transformers 5.x `rope_parameters` to None
+        if hasattr(config, "rope_parameters"):
+            if not isinstance(getattr(config, "rope_parameters", None), dict):
+                theta = getattr(config, "rope_theta", 1000000.0)
+                config.rope_parameters = {"rope_type": "default", "rope_theta": float(theta)}
+        else:
+            config.rope_scaling = None
         self.native_max_pos = int(getattr(config, "max_position_embeddings", NATIVE_MAX_CONTEXT))
 
         pre_quantized = bool(getattr(config, "quantization_config", None))
@@ -154,19 +160,42 @@ class ModelRuntime:
             base_model = base_model.to(self.device)
         base_model.eval()
 
-        # Conditionally attach trained LoRA adapter if present on disk
+        # Load LoRA adapter from local folder if present, else auto-pull from Hugging Face Hub
         adapter_dir = Path(ADAPTER_PATH)
+        def _is_hub_id(val: str) -> bool:
+            if not val or val.startswith("/") or "\\" in val or (len(val) > 1 and val[1] == ":"):
+                return False
+            return len([x for x in val.split("/") if x]) == 2
+
+        adapter_source: str | None = None
         if (adapter_dir / "adapter_config.json").exists():
-            logger.info("Loading LoRA adapter from %s ...", adapter_dir)
-            self.model = PeftModel.from_pretrained(base_model, str(adapter_dir))
-            self.model.eval()
-            self.adapter_loaded = True
-            meta_file = adapter_dir / "adapter_meta.json"
-            if meta_file.exists():
-                self.adapter_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            adapter_source = str(adapter_dir)
+        elif _is_hub_id(ADAPTER_PATH):
+            adapter_source = ADAPTER_PATH
+        elif _is_hub_id(ADAPTER_HUB_FALLBACK):
+            logger.info("Local adapter missing at %s; auto-loading from HF Hub: %s", adapter_dir, ADAPTER_HUB_FALLBACK)
+            adapter_source = ADAPTER_HUB_FALLBACK
+
+        if adapter_source is not None:
+            try:
+                if _is_hub_id(adapter_source):
+                    from huggingface_hub import snapshot_download
+
+                    logger.info("Downloading LoRA adapter from HF Hub: %s ...", adapter_source)
+                    adapter_source = snapshot_download(repo_id=adapter_source)
+                logger.info("Loading LoRA adapter from %s ...", adapter_source)
+                self.model = PeftModel.from_pretrained(base_model, adapter_source)
+                self.model.eval()
+                self.adapter_loaded = True
+                meta_file = Path(adapter_source) / "adapter_meta.json"
+                if meta_file.exists():
+                    self.adapter_meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logger.warning("Failed to load LoRA adapter from '%s' (%s). Serving base & rope modes only.", adapter_source, exc)
+                self.model = base_model
         else:
             logger.warning(
-                "No LoRA adapter found at %s (adapter_config.json missing). Serving base & rope modes only.",
+                "No LoRA adapter found at %s and no HF Hub fallback set. Serving base & rope modes only.",
                 adapter_dir,
             )
             self.model = base_model

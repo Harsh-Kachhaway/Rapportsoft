@@ -167,7 +167,12 @@ class InProcessRuntime:
                 self.tokenizer.pad_token = self.tokenizer.eos_token
 
             config = AutoConfig.from_pretrained(MODEL_ID)
-            config.rope_scaling = None
+            if hasattr(config, "rope_parameters"):
+                if not isinstance(getattr(config, "rope_parameters", None), dict):
+                    theta = getattr(config, "rope_theta", 1000000.0)
+                    config.rope_parameters = {"rope_type": "default", "rope_theta": float(theta)}
+            else:
+                config.rope_scaling = None
             self.native_max_pos = int(getattr(config, "max_position_embeddings", NATIVE_MAX_CONTEXT))
 
             pre_quantized = bool(getattr(config, "quantization_config", None))
@@ -218,8 +223,14 @@ class InProcessRuntime:
 
             if (adapter_is_local or adapter_is_hub) and compatible_base:
                 try:
-                    logger.info("Loading LoRA adapter from %s ...", ADAPTER_PATH)
-                    self.model = PeftModel.from_pretrained(base_model, ADAPTER_PATH)
+                    resolved_adapter = ADAPTER_PATH
+                    if adapter_is_hub and not adapter_is_local:
+                        from huggingface_hub import snapshot_download
+
+                        logger.info("Downloading LoRA adapter from HF Hub: %s ...", ADAPTER_PATH)
+                        resolved_adapter = snapshot_download(repo_id=ADAPTER_PATH)
+                    logger.info("Loading LoRA adapter from %s ...", resolved_adapter)
+                    self.model = PeftModel.from_pretrained(base_model, resolved_adapter)
                     self.model.eval()
                     self.adapter_loaded = True
                 except Exception as exc:
