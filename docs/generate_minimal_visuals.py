@@ -113,7 +113,16 @@ def link_arrow(ax, x1, y1, x2, y2, label="", lx=0.0, ly=0.03, color=SLATE, rad=0
     )
     ax.add_patch(arr)
     if label:
-        ax.text((x1 + x2) / 2 + lx, (y1 + y2) / 2 + ly, label, ha="center", va="center", color=MUTED, fontsize=fs)
+        ax.text(
+            (x1 + x2) / 2 + lx,
+            (y1 + y2) / 2 + ly,
+            label,
+            ha="center",
+            va="center",
+            color=MUTED,
+            fontsize=fs,
+            bbox=dict(facecolor=BG, edgecolor="none", pad=1.8),
+        )
 
 
 def new_diagram(title: str, subtitle: str, w: float = 11.5, h: float = 4.6):
@@ -172,7 +181,7 @@ def draw_rope_lora_workflow() -> None:
     link_arrow(ax, 0.742, 0.19, 0.778, 0.19)
 
     # Connect published artifact down to Adapter Toggle
-    link_arrow(ax, 0.865, 0.478, 0.645, 0.302, label="snapshot_download / mount", lx=0.05, ly=0.03, color=ACCENT, rad=-0.08, fs=6.8)
+    link_arrow(ax, 0.865, 0.478, 0.645, 0.302, label="HF Hub / local mount", lx=0.0, ly=0.015, color=ACCENT, rad=-0.06, fs=6.7)
 
     save_fig(fig, DIAG_DIR / "rope_lora_workflow.png")
 
@@ -227,15 +236,15 @@ def draw_rope_frequency_comparison() -> None:
     ax2.set_title("Frequency Scale Ratio (YaRN / Native)", fontsize=10.5, fontweight="bold", loc="left", pad=12)
     ax2.set_xlabel("Frequency pair index", fontsize=8.4)
     ax2.set_ylabel("Multiplier", fontsize=8.4)
-    ax2.text(2, 1.02, "1.0×  high-freq preserved", fontsize=7.3, color=MUTED)
-    ax2.text(35, 0.43, f"0.5×  low-freq stretched  |  attn_scale = {attn_scale:.4f}", fontsize=7.1, color=ACCENT)
+    ax2.text(2, 1.02, "1.0×  high-freq preserved", fontsize=7.2, color=MUTED)
+    ax2.text(4, 0.425, f"0.5× low-freq stretched  ·  attn_scale = {attn_scale:.4f}", fontsize=6.9, color=ACCENT)
     clean_axes(ax2, grid_axis="y")
 
     fig.suptitle(
         "Qwen2.5-3B-Instruct RoPESwitcher Behavior  ·  Native 32K vs YaRN ×2.0 (64K theoretical)",
-        x=0.06, ha="left", y=1.03, fontsize=11.8, fontweight="bold", color=INK,
+        x=0.06, ha="left", y=1.08, fontsize=11.6, fontweight="bold", color=INK,
     )
-    plt.subplots_adjust(wspace=0.28)
+    plt.subplots_adjust(wspace=0.30)
     save_fig(fig, DIAG_DIR / "rope_frequency_comparison.png")
 
 
@@ -397,8 +406,8 @@ def draw_quality_comparison(summary: dict) -> None:
     ax.set_xticklabels([lbl for lbl, _ in metrics], fontsize=8.3, color=INK)
     ax.set_ylim(0, 114)
     ax.set_ylabel("Score (%)", fontsize=8.5)
-    ax.set_title("Task Quality Across All 4 Modes  (Held-Out Disjoint Test Sets)", loc="left", fontsize=11.0, fontweight="bold", pad=16)
-    ax.legend(frameon=False, ncol=4, loc="upper right", bbox_to_anchor=(1.0, 1.12), fontsize=8.0)
+    ax.set_title("Task Quality Across All 4 Modes  (Held-Out Disjoint Test Sets)", loc="left", fontsize=11.0, fontweight="bold", pad=30)
+    ax.legend(frameon=False, ncol=4, loc="lower left", bbox_to_anchor=(-0.01, 1.015), fontsize=8.0, columnspacing=1.8, handletextpad=0.5)
     clean_axes(ax, grid_axis="y")
     save_fig(fig, RES_DIR / "quality_comparison.png")
 
@@ -433,7 +442,7 @@ def draw_needle_heatmap(summary: dict) -> None:
             sp.set_visible(False)
         ax.set_title(MODE_LABELS[m], fontsize=9.2, fontweight="bold", color=ACCENT if m == "rope_lora" else INK, pad=8)
 
-    fig.suptitle("Needle-in-a-Haystack Recall (%)  ·  24 Cases Across 1K–3.8K Tokens", x=0.04, ha="left", y=1.05, fontsize=10.8, fontweight="bold", color=INK)
+    fig.suptitle("Needle-in-a-Haystack Recall (%)  ·  24 Cases Across 1K–3.8K Tokens", x=0.04, ha="left", y=1.10, fontsize=10.8, fontweight="bold", color=INK)
     plt.subplots_adjust(wspace=0.14)
     save_fig(fig, RES_DIR / "needle_heatmap.png")
 
