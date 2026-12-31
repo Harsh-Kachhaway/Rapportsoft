@@ -1,0 +1,10 @@
+{
+  "base_model": "Qwen/Qwen2.5-3B-Instruct",
+  "dataset": "synthetic_msa_sla (240) + cuad_qa (220)",
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "initial_val_loss": 1.0756,
+  "val_loss_checkpoint": 0.2625,
+  "last_train_loss": 0.1748,
+  "note": "Saved after 46 optimizer steps (15 initial + 31 length-sorted)."
+}

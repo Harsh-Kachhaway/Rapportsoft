@@ -96,7 +96,23 @@ docker compose up --build
 
 ---
 
-## 4. Running Evaluation
+## 4. Hugging Face Spaces Deployment (Gradio + FastAPI on `:7860`)
+
+Free-tier PaaS hosts like Render (512 MB RAM) can't hold an LLM, so we also ship an **all-in-one single-container bundle** in `hf_space/` targeting **Hugging Face Spaces (16 GB RAM, port `7860`)**:
+- **Gradio side-by-side UI** at `/` (upload PDF/TXT, 4-mode toggle `base` / `rope` / `lora` / `rope_lora`, parsed JSON, metrics)
+- **FastAPI REST API & Swagger docs** mounted on the same app at `/docs`, `/health`, `/api/analyze`, `/api/compare`, `/api/upload`
+- Meanwhile, local **`docker-compose.yml`** keeps the full 3-service production setup with the sleek **React + Vite + Nginx UI** at `:3000`!
+
+To test the HF Spaces container locally:
+```powershell
+docker build -f hf_space/Dockerfile -t contract-hf-space .
+docker run --rm -p 7860:7860 contract-hf-space
+```
+Open **http://localhost:7860** (Gradio UI) and **http://localhost:7860/docs** (API).
+
+---
+
+## 5. Running Evaluation
 
 After the model server is running (locally or inside Docker with port `8001` published):
 ```powershell
@@ -113,7 +129,7 @@ Outputs are saved to:
 
 ---
 
-## 5. Project Layout
+## 6. Project Layout
 
 ```text
 Rapportsoft/

@@ -28,14 +28,15 @@ pnpm-debug.log*
 
 # Environment & secrets (keep .env.example)
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 
-# Model weights, adapters, archives & HF caches
+# Model weights, adapters, merged/quantized exports, archives & HF caches
 models/lora_adapter/*
 !models/lora_adapter/.gitkeep
 !models/lora_adapter/adapter_meta.json
+merged_*/
+quantized_*/
 *.safetensors
 *.bin
 *.pt
@@ -51,12 +52,19 @@ models/lora_adapter/*
 *.7z
 hf_cache/
 .cache/
+.huggingface/
 wandb/
 
-# Docker local volumes / temp files
+# Docker local volumes / overrides / temp files
+docker-compose.override.yml
+.docker/
 *.log
 tmp/
 temp/
+
+# Stray shell-redirect artifacts & large raw eval dumps
+=[0-9]*
+evaluation/results/raw_predictions.jsonl
 
 # OS & editor files
 .DS_Store
